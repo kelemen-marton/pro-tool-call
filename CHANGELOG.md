@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ptc claude-connectors keep` keeps Pro-Tool-Call and the claude.ai connectors both on (`ENABLE_CLAUDEAI_MCP_SERVERS=true`, which the plugin's SessionStart hook leaves alone).
+- The plugin's `/pro-tool-call:connectors hide|show|keep|status` command. In Claude Desktop's Code tab, which attaches the account's connectors whatever Claude Code's settings say, Claude switches the account's connectors with the app's tool, then runs `claude-connectors`. `hide` records which it switched off (`claude-connectors.json` in the config folder, `--turned-off`), so `show` and `keep` turn exactly those back on (`--turned-on`). While hiding, a new Claude Desktop session asks once whether to switch connectors that are still on.
+- `ptc claude-connectors status` names the mode, and `--json` gives it with the recorded connectors.
+
 ### Changed
 
 - `ptc help` keeps its command column narrow: a long command gets its description on the next line. The help and the startup log say integration where they meant any integration, not only A2A agents.

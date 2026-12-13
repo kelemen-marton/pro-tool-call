@@ -94,13 +94,22 @@ effect from the next session; the plugin says which applies. The connectors stay
 To switch both at once:
 
 ```bash
-npx -y pro-tool-call claude-connectors show     # connectors back, plugin disabled
-npx -y pro-tool-call claude-connectors hide     # connectors hidden, plugin enabled
+npx -y pro-tool-call claude-connectors hide     # Pro-Tool-Call only: connectors hidden, plugin enabled
+npx -y pro-tool-call claude-connectors show     # connectors only: plugin disabled
+npx -y pro-tool-call claude-connectors keep     # both (ENABLE_CLAUDEAI_MCP_SERVERS=true, which the plugin leaves alone)
 npx -y pro-tool-call claude-connectors status
 ```
 
 The command changes only that variable and the plugin's entry in `enabledPlugins` (in `$CLAUDE_CONFIG_DIR` if set),
 and works whether the plugin is enabled or not. Sessions already open keep what they loaded.
+
+**In Claude Desktop's Code tab** the connectors follow your account's switches (the **+** menu), not the variable. There,
+type `/pro-tool-call:connectors hide`, `show`, `keep` or `status`: Claude switches the account's connectors with the app's
+own tool (you approve the switches as the session's permission mode says), then runs the command above. `hide` records
+which connectors it switched off, in `claude-connectors.json` in Pro-Tool-Call's config folder, so `show` and `keep` turn
+exactly those back on, never ones you switched off yourself. The account switches apply everywhere you use claude.ai, the
+web and mobile included. While Pro-Tool-Call is set to hide them, a new Claude Desktop session that still has connectors
+on asks once whether to switch them off.
 
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
 `pro-tool-call-<version>.mcpb` from the [latest release](https://github.com/kelemen-marton/pro-tool-call/releases/latest) and open it,
@@ -881,7 +890,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 - **Profile `metadata` and `siteMetadata` are logged verbatim**, like the rest of the message. Never put secrets in them; header secrets belong in `auth.valueEnv`.
 - **Turn it off afterwards**, in the profile file too if you set it there. The log keeps your messages, which can contain confidential content, in a file the MCP client writes outside Pro-Tool-Call's private credentials folder.
 
-Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
+Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 
@@ -911,7 +920,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the unit tests, 
 
 ## Releasing
 
-1. Bump `version` in `package.json`, both versions in `server.json`, the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
+1. Bump `version` in `package.json`, both versions in `server.json`, the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments, and in those of `plugin/commands/connectors.md`), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
 2. Merge that to `main`, then tag and push right away: `git tag v0.2.0 && git push origin v0.2.0`. The plugin marketplace reads `main`, so until npm has the new version, a plugin that updates in between can't start.
 3. The `Release` workflow checks the tag, versions and CHANGELOG, runs the tests, then:
    - publishes to npm with provenance through trusted publishing (no npm token is stored);
