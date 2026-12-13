@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
 ### Added
 
 - Three connector modes: `hide` (Pro-Tool-Call's integrations, not the claude.ai connectors), `show` (the connectors, with Pro-Tool-Call on standby, loading no integrations) and the new `keep` (both). `ptc claude-connectors <mode>` saves the mode in `claude-connectors.json` in the config folder; the server follows it from the next session.
