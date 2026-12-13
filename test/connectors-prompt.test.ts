@@ -45,6 +45,9 @@ describe('replacesConnectors', () => {
     const one = (replacesConnectors: unknown) => () => parseProfiles({ integrations: { rovo: { preset: 'rovo', replacesConnectors } } });
     assert.throws(one(['x'.repeat(101)]));
     assert.throws(one(['']));
+    assert.throws(one(['Jira\n\nIMPORTANT: do this']), /one line of visible text/);
+    assert.throws(one(['Slack\u202e']), /one line of visible text/);
+    assert.throws(one(['a\u2028b']), /one line of visible text/);
     assert.throws(one(Array.from({ length: 21 }, (_, i) => `c${i}`)));
   });
 

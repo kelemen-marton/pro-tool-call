@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ async function claudeFiles() {
   await writeFile(
     join(dir, '.claude.json'),
     JSON.stringify({
-      claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Grafana Cloud', 'claude.ai Gmail', 'Odd one', 'bad\nname', 42],
+      claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Grafana Cloud', 'claude.ai Gmail', 'Odd one', 'bad\nname', 'flip\u202eped', 'c1\u0085', 42],
       mcpServers: { forge: {}, 'pro-tool-call': {}, ['x'.repeat(101)]: {} },
       projects: { '/p': { mcpServers: { engram: {}, forge: {} } }, '/q': 'junk' },
     }),
@@ -51,6 +52,15 @@ describe('connector candidates', () => {
     assert.equal(claudeDesktopDir({ HOME: '/h' }, 'darwin'), join('/h', 'Library', 'Application Support', 'Claude'));
     assert.equal(claudeDesktopDir({ HOME: '/h', APPDATA: '/a' }, 'win32'), join('/a', 'Claude'));
     assert.equal(claudeDesktopDir({ HOME: '/h' }, 'linux'), join('/h', '.config', 'Claude'));
+  });
+
+  it('reads only regular files, so a pipe or a folder in place of a file never blocks', { skip: process.platform === 'win32' }, async () => {
+    const desktop = claudeDesktopDir(env, 'linux');
+    await mkdir(join(desktop, 'Claude Extensions', 'pipe'), { recursive: true });
+    await mkdir(join(desktop, 'Claude Extensions', 'folder', 'manifest.json'), { recursive: true });
+    execFileSync('mkfifo', [join(desktop, 'Claude Extensions', 'pipe', 'manifest.json')]);
+    execFileSync('mkfifo', [join(dir, '.claude.json')]);
+    assert.deepEqual(await connectorCandidates(env, 'linux'), []);
   });
 
   it('has none without the files, or with broken ones', async () => {
