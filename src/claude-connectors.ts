@@ -79,7 +79,7 @@ export interface ConnectorsState {
   keptOn: boolean;
   plugins: Array<{ id: string; enabled: boolean }>;
   mode: ConnectorsMode;
-  /** Account connectors that `/pro-tool-call:connectors hide` switched off, by name or id. */
+  /** Account connectors that `/pro-tool-call:connectors hide` switched off, by id. */
   turnedOff: string[];
   recordFile: string;
 }
@@ -87,13 +87,16 @@ export interface ConnectorsState {
 /** The saved mode and the switched-off account connectors, in Pro-Tool-Call's config folder. */
 export const connectorsRecordFile = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'claude-connectors.json');
 const MAX_RECORDED = 100;
-const MAX_NAME = 200;
+/**
+ * A connector's id, as Claude Desktop's `session_connectors_status` gives it. Only ids, never display names: Claude
+ * puts them into a shell command, and a name is chosen by whoever adds the connector (`$(…)` or a quote would run as
+ * code), while an id is an opaque token of letters, digits and dashes.
+ */
+const CONNECTOR_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
-/** A connector's name or id as given on the command line: one line, bounded. */
-export function connectorName(raw: string): string {
-  const name = raw.trim();
-  if (!name || name.length > MAX_NAME || /[\u0000-\u001f\u007f]/.test(name)) throw new Error(`"${raw.slice(0, 40)}" is not a connector name (1–${MAX_NAME} characters, one line)`);
-  return name;
+export function connectorId(raw: string): string {
+  if (!CONNECTOR_ID.test(raw)) throw new Error(`"${raw.slice(0, 40).replace(/[^\x20-\x7e]/g, '?')}" is not a connector id (letters, digits, - and _, as session_connectors_status gives it)`);
+  return raw;
 }
 
 const MODE_NAMES: readonly ConnectorsMode[] = ['hide', 'show', 'keep'];
@@ -118,7 +121,7 @@ function recordedNames(record: Json): string[] {
   const names = Array.isArray(record['turnedOff']) ? record['turnedOff'] : [];
   return [...new Set(names.filter((n): n is string => typeof n === 'string').flatMap((n) => {
     try {
-      return [connectorName(n)];
+      return [connectorId(n)];
     } catch {
       return [];
     }
@@ -162,8 +165,8 @@ async function writeJson(file: string, value: Json): Promise<void> {
 export async function recordConnectors(mode: ConnectorsMode, off: readonly string[], on: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const file = connectorsRecordFile(env);
   const record = await readRecord(file);
-  const back = new Set(on.map(connectorName));
-  const names = [...new Set([...record.turnedOff, ...off.map(connectorName)])].filter((n) => !back.has(n));
+  const back = new Set(on.map(connectorId));
+  const names = [...new Set([...record.turnedOff, ...off.map(connectorId)])].filter((n) => !back.has(n));
   if (names.length > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
   if (record.mode === mode && JSON.stringify(names) === JSON.stringify(record.turnedOff)) return false;
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
@@ -217,14 +220,14 @@ export function describeConnectors(state: ConnectorsState): string {
       : `${DISPLAY_NAME} plugin: not installed`,
     `Settings: ${state.settingsFile}`,
     state.turnedOff.length
-      ? `Account connectors switched off by /${APP_NAME}:connectors hide: ${state.turnedOff.join(', ')}`
+      ? `Account connectors switched off by /${APP_NAME}:connectors hide (ids): ${state.turnedOff.join(', ')}`
       : `Account connectors switched off by /${APP_NAME}:connectors hide: none`,
     `In Claude Desktop's Code tab, the claude.ai connectors follow your account's switches, not ${CONNECTORS_VARIABLE}: /${APP_NAME}:connectors <mode> switches them there.`,
   ];
   return lines.join('\n');
 }
 
-const USAGE = 'Usage: claude-connectors hide [--turned-off <connector>...] | show [--turned-on <connector>...] | keep [--turned-on <connector>...] | status [--json]';
+const USAGE = 'Usage: claude-connectors hide [--turned-off <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json]';
 
 /** Splits `--turned-off a b --turned-on c` (each flag takes the names after it). */
 function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean } {
