@@ -118,6 +118,20 @@ npx -y pro-tool-call claude-connectors status
 At the start of each session the plugin says which mode is in effect, and unless it is `hide`, Claude offers once to
 switch to it. If you decline, nothing changes. Sessions already open keep what they loaded.
 
+**Which connectors to switch.** You may want only some connectors relayed through Pro-Tool-Call and the rest used
+directly. Name the claude.ai connectors each integration takes over in its `replacesConnectors`, as they appear in
+Claude's **+** menu:
+
+```json
+"grafana": { "mcp": "https://mcp.grafana.com/mcp", "mcpMode": "plain", "replacesConnectors": ["Grafana Cloud"] }
+```
+
+Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the
+**+** menu, under the extension) with the same modes. A chat can't reach the account's switches, so the prompt saves the
+mode (and Claude Code's settings, where Claude Code is installed) and lists the connectors for you to switch in the **+**
+menu: off for `hide`, back on for `show`. On standby, Pro-Tool-Call's instructions list them too, and the new mode applies
+once Claude Desktop restarts.
+
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
 `pro-tool-call-<version>.mcpb` from the [latest release](https://github.com/kelemen-marton/pro-tool-call/releases/latest) and open it,
 or use **Settings → Extensions → Advanced settings → Install Extension…**. It runs the bundled server, so it needs no `npx`
@@ -616,7 +630,9 @@ When the same MCP server runs as several instances (stage and production, or one
 - **Facets:** `description` (up to 200 characters), `aliases` and `tags`, compared case-insensitively. `bridge_site` lists each site with its facets, and accepts an alias as well as a label. An alias may not repeat another site's label or alias.
 - **`defaultSite`** (a label or alias) takes calls that name no site, and the result says so. Without it, the user is asked.
 - **`auth`** per site overrides the integration's, for instances with their own client registration or API key. Each site has its own sign-in, stored as `<integration>@<label>.json`.
-- **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
+- **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions.
+  **`replacesConnectors`** (up to 20 names) lists the claude.ai connectors the integration takes over, for the
+  connectors prompt ([Registering with a client](#registering-with-a-client)) to name when switching modes. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
 - Named sites are for plain MCP mode; A2A agents list sites as hostnames, as before. `siteIdentity` needs hostname sites.
 
 #### Calling several sites at once

@@ -432,6 +432,11 @@ const ProfileSchema = z
     fanOut: FanOutSchema.optional(),
     /** A short note from the user, added to the bridge's server instructions. */
     instructions: z.string().min(1).max(500).optional(),
+    /**
+     * The claude.ai connectors (by the name shown in Claude's + menu) whose work this integration takes over: listed
+     * to switch off by hand while Pro-Tool-Call is active, and back on when it stands by.
+     */
+    replacesConnectors: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
     /** A local server's named setups, which environments select as `<agent>:<instance>`. */
     instances: z.record(z.string(), InstanceSchema).optional(),
   })
@@ -570,6 +575,8 @@ export interface Integration {
   defaultSite?: string;
   /** The user's note for the server instructions. */
   instructions?: string;
+  /** claude.ai connectors this integration takes over, by the name in Claude's + menu. */
+  replacesConnectors?: string[];
   /** Which tools run on several sites at once (plain MCP mode). */
   fanOut?: FanOut;
   /** False when the profile refuses sites added by the user. */
@@ -714,6 +721,7 @@ export function resolveProfile(name: string, input: ProfileInput): Integration {
     tags: (merged.tags ?? []).map((t) => t.toLowerCase()),
     ...(defaultSite ? { defaultSite } : {}),
     ...(merged.instructions ? { instructions: merged.instructions } : {}),
+    ...(merged.replacesConnectors?.length ? { replacesConnectors: [...new Set(merged.replacesConnectors)] } : {}),
     ...(merged.fanOut !== undefined ? { fanOut: merged.fanOut } : {}),
     ...(merged.forwardedContent ? { forwardedContent: merged.forwardedContent } : {}),
     ...(merged.relay ? { relay: merged.relay } : {}),

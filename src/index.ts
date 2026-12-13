@@ -27,6 +27,7 @@ import { initProfiles } from './init.ts';
 import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions } from './profile-edit.ts';
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
+import { connectorsPrompt } from './connectors-prompt.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers, standby } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
@@ -214,7 +215,9 @@ async function main(argv: string[]): Promise<void> {
   switch (command) {
     case 'serve': {
       // Only the server is narrowed to this environment; the CLI commands see every agent.
-      const activation = (await connectorsMode()) === 'show' ? standby(profiles) : activate(profiles);
+      const environment = activate(profiles);
+      const standingBy = (await connectorsMode()) === 'show';
+      const activation = standingBy ? standby(profiles) : environment;
       for (const warning of activation.warnings) log(`Environment ${activation.environment}: ${warning}`);
       if (activation.disabled) log(`No integrations are loaded: ${activation.disabled}`);
       const dir = configDir();
@@ -224,7 +227,11 @@ async function main(argv: string[]): Promise<void> {
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
       const activationNote = describeActivation(activation, profiles);
       const served = activation.profiles;
-      const server = createServer(config, served, activationNote ? { activationNote } : {});
+      const server = createServer(config, served, {
+        ...(activationNote ? { activationNote } : {}),
+        // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
+        localPrompts: [connectorsPrompt(environment.profiles, process.env, standingBy)],
+      });
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.

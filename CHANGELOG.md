@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `replacesConnectors` on an integration names the claude.ai connectors it takes over.
+- A `connectors` prompt for clients other than Claude Code, such as Claude Desktop's chats: it saves the mode (hide, show, keep) and lists the claude.ai connectors named in `replacesConnectors` to switch by hand in the + menu. On standby, the server instructions list them to switch back on.
+
 ## [0.11.0] - 2026-12-13
 
 ### Added

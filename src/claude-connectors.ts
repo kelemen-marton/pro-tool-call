@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configDir } from './config.ts';
 import { APP_NAME, DISPLAY_NAME } from './meta.ts';
+import type { Integration } from './profiles.ts';
 
 export const CONNECTORS_VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 /** The plugin as this repository's marketplace (`.claude-plugin/marketplace.json`) installs it. */
@@ -265,3 +266,16 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     ...(action !== 'show' && !state.plugins.length ? [`Without the plugin, register ${APP_NAME} with Claude Code yourself (see the README).`] : []),
   ].join('\n');
 }
+
+/** The claude.ai connectors the integrations take over (`replacesConnectors`), each with the integrations that do. */
+export function replacedConnectors(integrations: Iterable<Integration>): Array<{ connector: string; by: string[] }> {
+  const by = new Map<string, string[]>();
+  for (const integration of integrations) {
+    for (const connector of integration.replacesConnectors ?? []) by.set(connector, [...(by.get(connector) ?? []), integration.name]);
+  }
+  return [...by].sort(([a], [b]) => a.localeCompare(b)).map(([connector, names]) => ({ connector, by: names }));
+}
+
+/** `Grafana Cloud (by grafana-test), Atlassian MCP (by rovo)`. */
+export const listReplaced = (replaced: ReturnType<typeof replacedConnectors>): string =>
+  replaced.map((r) => `${r.connector} (by ${r.by.join(', ')})`).join(', ');
