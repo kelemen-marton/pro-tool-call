@@ -24,7 +24,7 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_CANDIDATES = 200;
 const CLAUDE_AI_PREFIX = 'claude.ai ';
 
-const home = (env: NodeJS.ProcessEnv): string => env['HOME'] || env['USERPROFILE'] || homedir();
+export const home = (env: NodeJS.ProcessEnv): string => env['HOME'] || env['USERPROFILE'] || homedir();
 /** Claude Code keeps `.claude.json` in `CLAUDE_CONFIG_DIR` when that is set, else in the home folder. */
 export const claudeJsonFile = (env: NodeJS.ProcessEnv = process.env): string => join(env['CLAUDE_CONFIG_DIR'] || home(env), '.claude.json');
 export function claudeDesktopDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
@@ -33,7 +33,7 @@ export function claudeDesktopDir(env: NodeJS.ProcessEnv = process.env, platform:
   return join(env['XDG_CONFIG_HOME'] || join(home(env), '.config'), 'Claude');
 }
 
-async function readObject(file: string): Promise<Record<string, unknown> | undefined> {
+export async function readObject(file: string): Promise<Record<string, unknown> | undefined> {
   try {
     // Only regular files: a pipe or a device (as a symlink can make one) would never end.
     const info = await stat(file);
@@ -44,12 +44,12 @@ async function readObject(file: string): Promise<Record<string, unknown> | undef
     return undefined;
   }
 }
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const keys = (v: unknown): string[] => (isObject(v) ? Object.keys(v) : []);
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const keys = (v: unknown): string[] => (isObject(v) ? Object.keys(v) : []);
 /** A name as `replacesConnectors` takes it: one line, 1–100 characters. */
 const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && !UNSAFE_NAME_CHARS.test(name);
 /** Pro-Tool-Call itself is never a candidate. */
-const isSelf = (name: string): boolean => [APP_NAME, DISPLAY_NAME].some((n) => n.toLowerCase() === name.toLowerCase()) || name.startsWith(`plugin:${APP_NAME}:`);
+export const isSelf = (name: string): boolean => [APP_NAME, DISPLAY_NAME].some((n) => n.toLowerCase() === name.toLowerCase()) || name.startsWith(`plugin:${APP_NAME}:`);
 
 /** The candidates, claude.ai connectors first, each name once per source. */
 export async function connectorCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<Candidate[]> {

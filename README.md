@@ -781,6 +781,52 @@ Sign-ins and cached tool lists belong to an integration and site, not to an envi
 
 **Where to set them.** Register Pro-Tool-Call once, at user level, and set the variables per project without touching that registration, where the client passes its environment on to MCP servers. In Claude Code it does: a project's `.claude/settings.json` (or `settings.local.json`) can say `{ "env": { "PTC_ENV": "payments" } }`. Don't forward them with `${VAR}` in the registration, which only sees the shell Claude Code started from. Claude Desktop passes a server only its registration's `env`, so there the environment is set in `claude_desktop_config.json` and applies to every chat. Load each service either through Pro-Tool-Call or with its own connector, never both: the model would see two tool sets for it.
 
+### Overview: every integration and how it is reached
+
+`pro-tool-call overview` lists what Claude Code and Claude Desktop can use on this computer and how each is reached.
+It covers claude.ai connectors, MCP servers (Claude Code's, the project's `.mcp.json`, Claude Desktop's, extensions),
+plugins and their skills, and Pro-Tool-Call's own integrations, per installation. It only reads files.
+
+```bash
+pro-tool-call overview --compact
+```
+
+Each row of the full view is one *variant*, one way to reach a service. Its columns are:
+
+| Column | Values |
+| --- | --- |
+| Name | the variant's name |
+| Type | A2A agent, A2A agent over MCP, MCP server, skill |
+| Location | remote, local |
+| Connection | `via PTC [<environment>]` (the plugin, the extension or a plain entry; `@ <file>` for another profile file), or `direct:` claude.ai, Claude Code, project, `.mcp.json`, plugin *name*, Desktop, extension, skills folder |
+| Claude Code | on, off, standby, `?` (not known from the files) or `—` (not available there), for the current folder (`--project <folder>` picks another) |
+| Desktop chat | the same, for Claude Desktop's chats |
+
+The variants of one service form a group:
+- an integration joins the connectors in its `replacesConnectors`, and itself in other installations;
+- direct servers join when they have the same name;
+- an integration never joins a connector by name alone.
+
+`--compact` keeps one row per group. In each client column it names the variant that is active there. A `⚠` marks two
+active at once: their tools are offered twice.
+
+Each Pro-Tool-Call installation can load another environment. The environment shown comes from:
+- the record a running server keeps in `run/<pid>.json` in the config folder, holding names only and removed when the
+  server exits;
+- otherwise, from the installation's own settings (the plugin's and the extension's *environment* option, or a plain
+  entry's `PTC_ENV`), marked `(not running)`.
+
+What can't be told from the files shows as `?`:
+- **claude.ai connectors:** their switches are your account's, which only the app shows.
+- **Plugins synced from your organization:** they are kept in an undocumented format.
+
+On a terminal the table fits the window, with borders and colour (none with `NO_COLOR`). Piped, it is plain aligned
+text. `--markdown` writes a Markdown table and `--json` both views as JSON; `--no-skills` leaves out skills.
+
+Elsewhere:
+- `/pro-tool-call:connectors` and the `connectors` prompt show the compact table.
+- It never shows URLs, commands, arguments, environment values or headers.
+
 ### Callback URLs
 
 The callback URL registered with the provider and the profile's `auth.redirectUri` must match. Pro-Tool-Call supports:
@@ -914,6 +960,7 @@ Each variable also works under its name from before the rename (`A2A_BRIDGE_` in
 | `PTC_ENABLED` | `true`. `false` loads no integrations (see [Environments](#environments-which-integrations-load-where)) |
 | `PTC_ENV` | `default` if the profile defines it, else every integration loads; `all` loads every integration and site |
 | `PTC_LOCAL_SERVERS` | off. On Windows, `1` allows local servers (see [Local servers](#local-servers)); elsewhere the profile file's owner decides |
+| `PTC_INSTALLATION` | `plain`. The plugin sets `plugin` and the Claude Desktop extension `extension`, so [`overview`](#overview-every-integration-and-how-it-is-reached) can tell which installation a running server is |
 | `PTC_SECRET_*` | Secrets referenced by profiles |
 
 ### Inspecting what is sent

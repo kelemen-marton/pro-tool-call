@@ -26,7 +26,8 @@
       "env": {
         "PTC_PROFILES": "${user_config.profiles}",
         "PTC_ENV": "${user_config.environment}",
-        "PTC_LOG_PAYLOADS": "${user_config.log_payloads}"
+        "PTC_LOG_PAYLOADS": "${user_config.log_payloads}",
+        "PTC_INSTALLATION": "extension"
       }
     }
   },

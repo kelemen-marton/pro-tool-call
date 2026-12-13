@@ -10,7 +10,14 @@ All notable changes to this project are documented here. The format follows
 
 - `replacesConnectors` on an integration names the claude.ai connectors it takes over (`[]` for none). `integrations add` records it with `--replaces <connector>` or `--no-replaces`, asks on the terminal when neither is given, and requires one with `--yes` (as when Claude adds an integration). `integrations replaces <name> [<connector>... | --none]` sets it on any integration, and `integrations` lists it, flagging integrations where it isn't set.
 - `claude-connectors list [--json]` lists the claude.ai connectors (as far as Claude Code has connected them) and the MCP servers of Claude Code and Claude Desktop on this computer, read from their files and never changed. `integrations add` and `integrations replaces` number them when asking, so an answer can be `11, 3`, and name them when `--yes` stops for want of the mapping.
+- `ptc overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]` lists every integration Claude Code and Claude Desktop can use on this computer, with its type, location, connection (direct, or via Pro-Tool-Call with the installation's environment) and whether it is on in Claude Code and in Desktop chats. Variants of one service are grouped by `replacesConnectors`; `--compact` shows one row per service with the variant active in each client and flags duplicates. A table on a terminal, plain text when piped. The `connectors` prompt and `/pro-tool-call:connectors` show the compact table. Read only; never shows URLs, commands or secrets.
+- Each running server records what it loaded (installation, client, environment, profile file, standby; names only) in `run/<pid>.json` in the config folder, removed when it exits. The plugin and the Claude Desktop extension set `PTC_INSTALLATION`.
 - A `connectors` prompt for clients other than Claude Code, such as Claude Desktop's chats: it saves the mode (hide, show, keep) and lists the claude.ai connectors named in `replacesConnectors` to switch by hand in the + menu. On standby, the server instructions list them to switch back on.
+
+### Changed
+
+- The profile file must be a regular file of at most 10 MB; a pipe or device in its place is refused instead of read.
+- Names (`replacesConnectors`, and those read for `overview` and `claude-connectors list`) also refuse every invisible format character (zero-width characters, tag characters), private-use and unassigned characters.
 
 ## [0.11.0] - 2026-12-13
 

@@ -36,6 +36,7 @@ const ENV: ReadonlyArray<[string, string]> = [
   ['PTC_SESSION_TITLES', 'save the first 80 characters of each conversation as its title; 0 turns it off (default: on)'],
   ['PTC_LOG_PAYLOADS', 'log every request sent to an agent, without credentials, to stderr (default: off, or on with "logPayloads": true in the profile file)'],
   ['PTC_LOCAL_SERVERS', 'on Windows, 1 allows local servers from the profile file (default: off)'],
+  ['PTC_INSTALLATION', 'set by the plugin (plugin) and the Claude Desktop extension (extension), for overview (default: plain)'],
   ['PTC_SECRET_*', 'secrets named by profiles (clientSecretEnv, valueEnv)'],
   ['XDG_CONFIG_HOME', 'base of the config dir (default: ~/.config)'],
   ['A2A_BRIDGE_*', 'the names before the rename; each is read when its PTC_ variable is not set'],
@@ -68,6 +69,7 @@ export function helpText(config?: Config): string {
     ['sites remove <integration> <label>', 'remove a site added with sites add or add_site, and its sign-in'],
     ['claude-connectors hide | show | keep | status', "use Pro-Tool-Call's integrations instead of your claude.ai account's connectors (hide), the connectors with Pro-Tool-Call on standby (show), or both (keep); in Claude Desktop's Code tab, /pro-tool-call:connectors switches the account's connectors too (edits Claude Code's settings.json)"],
     ['claude-connectors list [--json]', "the claude.ai connectors and the Claude Code and Claude Desktop MCP servers on this computer, to name in replacesConnectors (read only)"],
+    ['overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]', "every integration Claude Code and Claude Desktop can use here (claude.ai connectors, MCP servers, plugins, skills, Pro-Tool-Call's integrations per installation and environment), how each is reached and whether it is on; --compact keeps one row per service, naming the variant active in each client (read only)"],
     ['help, --help, -h', 'show this help'],
     ['--version, -v', 'print the version'],
   ];

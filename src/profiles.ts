@@ -5,7 +5,7 @@
  * the only agent.
  */
 import { open, readFile, realpath, stat } from 'node:fs/promises';
-import type { Stats } from 'node:fs';
+import { constants as fsConstants, type Stats } from 'node:fs';
 import { dirname } from 'node:path';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { z } from 'zod';
@@ -1198,16 +1198,21 @@ export async function checkLocalServers(profiles: Profiles, file: string, deps: 
  * The profile file's text and the stats of the very file read (one descriptor for both, so the ownership check
  * sees what was read); undefined when there is no file.
  */
+const MAX_PROFILE_BYTES = 10 * 1024 * 1024;
+
 export async function readProfileFile(file: string): Promise<{ text: string; stats: Stats } | undefined> {
   let handle;
   try {
-    handle = await open(file, 'r');
+    // Non-blocking, so a pipe in its place can't hang the open; only a regular file of bounded size is read.
+    handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw err;
   }
   try {
     const stats = await handle.stat();
+    if (!stats.isFile()) throw new Error(`${file} is not a regular file`);
+    if (stats.size > MAX_PROFILE_BYTES) throw new Error(`${file} is larger than ${MAX_PROFILE_BYTES / 1024 / 1024} MB`);
     return { text: await handle.readFile('utf8'), stats };
   } finally {
     await handle.close();
