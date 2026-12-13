@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 ### Added
 
 - `replacesConnectors` on an integration names the claude.ai connectors it takes over (`[]` for none). `integrations add` records it with `--replaces <connector>` or `--no-replaces`, asks on the terminal when neither is given, and requires one with `--yes` (as when Claude adds an integration). `integrations replaces <name> [<connector>... | --none]` sets it on any integration, and `integrations` lists it, flagging integrations where it isn't set.
