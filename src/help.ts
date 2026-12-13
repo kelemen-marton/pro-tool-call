@@ -65,7 +65,7 @@ export function helpText(config?: Config): string {
     ['logout [integration] [--site <host>]', 'forget saved sign-ins (all of the integration\'s sites without --site)'],
     ['sites add <integration> <label> --url <url> [--description <text>] [--alias <a>]... [--tag <t>]...', 'add a named site to a plain MCP integration (saved in the user sites file)'],
     ['sites remove <integration> <label>', 'remove a site added with sites add or add_site, and its sign-in'],
-    ['claude-connectors hide | show | status', "hide your claude.ai account's connectors from new Claude Code sessions and enable the Pro-Tool-Call plugin, or the reverse (edits Claude Code's settings.json)"],
+    ['claude-connectors hide | show | keep | status', "use Pro-Tool-Call's integrations instead of your claude.ai account's connectors (hide), the connectors with Pro-Tool-Call on standby (show), or both (keep); in Claude Desktop's Code tab, /pro-tool-call:connectors switches the account's connectors too (edits Claude Code's settings.json)"],
     ['help, --help, -h', 'show this help'],
     ['--version, -v', 'print the version'],
   ];

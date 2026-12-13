@@ -198,6 +198,13 @@ const none = (profiles: Profiles, disabled: string, warnings: string[] = []): Ac
   warnings,
 });
 
+/**
+ * Nothing loaded while the claude.ai connectors are used instead (`claude-connectors show`): the plugin stays
+ * enabled, so its command and start-up reminder keep working, but forwards nothing.
+ */
+export const standby = (profiles: Profiles): Activation =>
+  none(profiles, 'standby while the claude.ai connectors are used instead (claude-connectors show); /pro-tool-call:connectors hide or keep loads them again');
+
 /** What to load, from `PTC_ENABLED` and `PTC_ENV`. */
 export function activate(profiles: Profiles, env: NodeJS.ProcessEnv = process.env): Activation {
   const enabledSetting = setting(env, 'ENABLED');
@@ -240,7 +247,7 @@ function activateEnvironment(profiles: Profiles, environment: string, how: Pick<
 /** The line for the server instructions: which environment is active, and the others by name. */
 export function describeActivation(activation: Activation, all: Profiles): string | undefined {
   const names = Object.keys(all.environments ?? {});
-  if (activation.disabled) return `${DISPLAY_NAME} loads no agents in this environment: ${activation.disabled}.`;
+  if (activation.disabled) return `${DISPLAY_NAME} loads no integrations: ${activation.disabled}.`;
   if (!activation.environment) return undefined;
   const others = names.filter((n) => n !== activation.environment);
   const how = activation.source === 'variable' ? (activation.variable ?? ENV_VAR) : `the default; set ${ENV_VAR} to choose another`;

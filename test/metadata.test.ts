@@ -130,6 +130,13 @@ describe('Claude Desktop extension (mcpb/manifest.json)', () => {
 });
 
 describe('plugin marketplace (.claude-plugin/marketplace.json, plugin/)', () => {
+  it('pins the plugin command to this version of the CLI', async () => {
+    const text = await readFile(new URL('../plugin/commands/connectors.md', import.meta.url), 'utf8');
+    const pins = [...text.matchAll(/npx -y pro-tool-call@([^ `]+)/g)].map((m) => m[1]);
+    assert.ok(pins.length >= 4);
+    for (const pin of pins) assert.equal(pin, VERSION);
+  });
+
   it('lists the one plugin from ./plugin under the same name', async () => {
     const marketplace = await readJson('.claude-plugin/marketplace.json');
     const plugin = await readJson('plugin/.claude-plugin/plugin.json');

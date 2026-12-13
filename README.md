@@ -88,19 +88,35 @@ The plugin runs `npx -y pro-tool-call@<version>` for its own version, with the s
 Claude Desktop chats, use the extension below.
 
 Claude Code also loads the connectors of your claude.ai account (Gmail, Atlassian and so on) next to Pro-Tool-Call.
-While the plugin is enabled, it hides them: at the start of a session it sets `ENABLE_CLAUDEAI_MCP_SERVERS=false` in
-`~/.claude/settings.json` if that isn't set yet. Claude Code reads the variable at start-up, so the first time it takes
-effect from the next session; the plugin says which applies. The connectors stay available on the web and mobile.
-To switch both at once:
+Pick one of three modes with the plugin's command, `/pro-tool-call:connectors <mode>`, or with the CLI:
+
+| Mode | Pro-Tool-Call | claude.ai connectors |
+| --- | --- | --- |
+| `hide` | loads your integrations | switched off |
+| `show` | on standby: enabled, but loads no integrations | on |
+| `keep` | loads your integrations | on |
+
+The plugin stays enabled in every mode, so its command and reminder keep working; only what it loads changes. The
+mode is saved in `claude-connectors.json` in Pro-Tool-Call's config folder, and applies to sessions started from then on.
+
+- **In Claude Desktop's Code tab**, the connectors follow your account's switches (the **+** menu), so the command has
+  Claude switch them with the app's own tool. You approve the switches as the session's permission mode says. `hide`
+  records which connectors it switched off, so `show` and `keep` turn exactly those back on, never ones you switched off
+  yourself. Account switches apply wherever you use claude.ai, the web and mobile included: run `show` before moving to
+  the mobile app, and `hide` when you're back.
+- **In a terminal**, Claude Code hides the connectors while `ENABLE_CLAUDEAI_MCP_SERVERS` is false in
+  `~/.claude/settings.json` (in `$CLAUDE_CONFIG_DIR` if set): `hide` sets it to false, `keep` to true, and `show` removes
+  it. The command changes only that variable and the plugin's entry in `enabledPlugins`.
 
 ```bash
-npx -y pro-tool-call claude-connectors show     # connectors back, plugin disabled
-npx -y pro-tool-call claude-connectors hide     # connectors hidden, plugin enabled
+npx -y pro-tool-call claude-connectors hide     # Pro-Tool-Call's integrations, not the connectors
+npx -y pro-tool-call claude-connectors show     # the connectors; Pro-Tool-Call on standby
+npx -y pro-tool-call claude-connectors keep     # both
 npx -y pro-tool-call claude-connectors status
 ```
 
-The command changes only that variable and the plugin's entry in `enabledPlugins` (in `$CLAUDE_CONFIG_DIR` if set),
-and works whether the plugin is enabled or not. Sessions already open keep what they loaded.
+At the start of each session the plugin says which mode is in effect, and unless it is `hide`, Claude offers once to
+switch to it. If you decline, nothing changes. Sessions already open keep what they loaded.
 
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
 `pro-tool-call-<version>.mcpb` from the [latest release](https://github.com/kelemen-marton/pro-tool-call/releases/latest) and open it,
@@ -881,7 +897,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 - **Profile `metadata` and `siteMetadata` are logged verbatim**, like the rest of the message. Never put secrets in them; header secrets belong in `auth.valueEnv`.
 - **Turn it off afterwards**, in the profile file too if you set it there. The log keeps your messages, which can contain confidential content, in a file the MCP client writes outside Pro-Tool-Call's private credentials folder.
 
-Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
+Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 
@@ -911,7 +927,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the unit tests, 
 
 ## Releasing
 
-1. Bump `version` in `package.json`, both versions in `server.json`, the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
+1. Bump `version` in `package.json`, both versions in `server.json`, the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments, and in those of `plugin/commands/connectors.md`), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
 2. Merge that to `main`, then tag and push right away: `git tag v0.2.0 && git push origin v0.2.0`. The plugin marketplace reads `main`, so until npm has the new version, a plugin that updates in between can't start.
 3. The `Release` workflow checks the tag, versions and CHANGELOG, runs the tests, then:
    - publishes to npm with provenance through trusted publishing (no npm token is stored);

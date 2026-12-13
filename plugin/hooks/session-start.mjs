@@ -1,50 +1,78 @@
-// Pro-Tool-Call plugin's SessionStart hook. While the plugin is enabled, the connectors of the user's claude.ai
-// account stay hidden in Claude Code: it sets ENABLE_CLAUDEAI_MCP_SERVERS=false in Claude Code's settings.json if
-// that isn't set yet, and only ever sets it. `pro-tool-call claude-connectors show` removes it and disables the
-// plugin. Claude Code reads the variable before this runs, so a change applies from the next session; the session's
-// own environment says whether this one already started with the connectors hidden.
-import { randomBytes } from 'node:crypto';
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+// Pro-Tool-Call plugin's SessionStart hook: says which connector mode is in effect and, unless it is `hide`, has
+// Claude offer to switch to it. It changes nothing itself: only `/pro-tool-call:connectors` (or
+// `pro-tool-call claude-connectors`) does, so the user decides when.
+//
+// The mode is saved in claude-connectors.json in Pro-Tool-Call's config folder by the last hide, show or keep:
+// - hide: Pro-Tool-Call's integrations instead of the claude.ai connectors;
+// - show: the claude.ai connectors, with Pro-Tool-Call on standby (loading no integrations);
+// - keep: both.
+// Before the first of them, ENABLE_CLAUDEAI_MCP_SERVERS in Claude Code's settings tells: false is hide, another
+// value keep, and none no mode yet.
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
-const SHOW = '`npx -y pro-tool-call claude-connectors show` shows them again and disables the plugin.';
+const MODES = ['hide', 'show', 'keep'];
+const COMMAND = '/pro-tool-call:connectors';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isOff = (value) => value === false || (typeof value === 'string' && ['false', '0', 'no', 'off'].includes(value.trim().toLowerCase()));
+const isSet = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
-/** The message for the user, after setting the variable in settings.json if needed. */
-export async function sessionStart(env = process.env) {
-  const file = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
-  const hiddenNow = isOff(env[VARIABLE]);
-  let settings = {};
+async function readObject(file) {
   try {
-    settings = JSON.parse(await readFile(file, 'utf8'));
-  } catch (err) {
-    if (err?.code !== 'ENOENT') return `Pro-Tool-Call could not read ${file} (${err.message}), so it left the claude.ai connectors as they are.`;
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    return isObject(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
-  if (!isObject(settings) || (settings.env !== undefined && !isObject(settings.env))) {
-    return `Pro-Tool-Call left the claude.ai connectors as they are: ${file} has no "env" object it could add ${VARIABLE} to.`;
-  }
-  const hiddenInFile = isOff(settings.env?.[VARIABLE]);
-  if (!hiddenInFile) {
-    const mode = await stat(file).then((s) => s.mode & 0o777, () => 0o600);
-    const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-    try {
-      await writeFile(temporary, `${JSON.stringify({ ...settings, env: { ...settings.env, [VARIABLE]: 'false' } }, null, 2)}\n`, { mode, flag: 'wx' });
-      await rename(temporary, file);
-    } catch (err) {
-      await rm(temporary, { force: true });
-      throw err;
-    }
-  }
-  if (hiddenNow) return `Your claude.ai connectors are hidden while Pro-Tool-Call is on. ${SHOW}`;
-  return `Pro-Tool-Call hides your claude.ai connectors from your next Claude Code session (${VARIABLE}=false in ${file}); this one still has them. ${SHOW}`;
+}
+
+/** Pro-Tool-Call's config folder, as the CLI finds it (the folder from before the rename while only that exists). */
+function configDir(env) {
+  const base = env.XDG_CONFIG_HOME || join(homedir(), '.config');
+  const dir = join(base, 'pro-tool-call');
+  const legacy = join(base, 'a2a-bridge-for-mcp-clients');
+  return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
+}
+
+/** The connector mode in effect: the saved one, else what Claude Code's settings say, else undefined. */
+export async function currentMode(env = process.env) {
+  const record = await readObject(join(configDir(env), 'claude-connectors.json'));
+  if (MODES.includes(record.mode)) return record.mode;
+  const settings = await readObject(join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json'));
+  const value = isObject(settings.env) ? settings.env[VARIABLE] : undefined;
+  return isOff(value) ? 'hide' : isSet(value) ? 'keep' : undefined;
+}
+
+const MESSAGES = {
+  hide: `Pro-Tool-Call's integrations are on and the claude.ai connectors are switched off (mode hide). ${COMMAND} show or keep turns them back on.`,
+  show: `The claude.ai connectors are on and Pro-Tool-Call is on standby, loading no integrations (mode show). ${COMMAND} hide switches back.`,
+  keep: `Pro-Tool-Call's integrations and the claude.ai connectors are both on (mode keep). ${COMMAND} hide keeps only Pro-Tool-Call.`,
+  none: `Pro-Tool-Call's integrations and the claude.ai connectors may both be on (no mode chosen yet). ${COMMAND} hide keeps only Pro-Tool-Call; show or keep picks the others.`,
+};
+
+const offer = (mode) =>
+  `Pro-Tool-Call's connector mode is ${mode ?? 'not chosen yet'} (${MESSAGES[mode ?? 'none']}) ` +
+  `The user wants to be offered mode hide at the start of each session: Pro-Tool-Call's integrations instead of the claude.ai connectors. ` +
+  `At the start of your first reply, ask them once, in one question, whether to switch to it now with ${COMMAND} hide. ` +
+  `If they agree, run that command (with the Skill tool) before going on with their request. If they decline or don't answer, ` +
+  `change nothing and leave the mode as it is; don't ask again in this session.`;
+
+/** The hook's output: the mode for the user and, unless it is hide, context that has Claude offer to switch. */
+export async function sessionStartOutput(env = process.env) {
+  const mode = await currentMode(env);
+  return {
+    systemMessage: MESSAGES[mode ?? 'none'],
+    suppressOutput: true,
+    ...(mode === 'hide' ? {} : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: offer(mode) } }),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const message = await sessionStart().catch((err) => `Pro-Tool-Call could not check the claude.ai connectors: ${err.message}`);
-  process.stdout.write(`${JSON.stringify({ systemMessage: message, suppressOutput: true })}\n`);
+  const output = await sessionStartOutput().catch((err) => ({ systemMessage: `Pro-Tool-Call could not read its connector mode: ${err.message}`, suppressOutput: true }));
+  process.stdout.write(`${JSON.stringify(output)}\n`);
 }

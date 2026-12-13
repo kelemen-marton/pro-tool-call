@@ -18,7 +18,7 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
-import { claudeConnectorsCommand } from './claude-connectors.ts';
+import { claudeConnectorsCommand, connectorsMode } from './claude-connectors.ts';
 import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
@@ -27,7 +27,7 @@ import { initProfiles } from './init.ts';
 import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions } from './profile-edit.ts';
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
-import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
+import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers, standby } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
 import { createServer, describeIntegrations } from './server.ts';
@@ -214,9 +214,9 @@ async function main(argv: string[]): Promise<void> {
   switch (command) {
     case 'serve': {
       // Only the server is narrowed to this environment; the CLI commands see every agent.
-      const activation = activate(profiles);
+      const activation = (await connectorsMode()) === 'show' ? standby(profiles) : activate(profiles);
       for (const warning of activation.warnings) log(`Environment ${activation.environment}: ${warning}`);
-      if (activation.disabled) log(`No agents are loaded: ${activation.disabled}`);
+      if (activation.disabled) log(`No integrations are loaded: ${activation.disabled}`);
       const dir = configDir();
       if (dir.endsWith(LEGACY_APP_DIR_NAME)) {
         log(`Using the config folder from before the rename, ${dir}; rename it to ${APP_DIR_NAME} (in the same parent folder) when convenient.`);
