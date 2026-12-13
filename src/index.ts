@@ -8,8 +8,8 @@
  *   <command> agents [list]                  list the configured agents
  *   <command> agents add <agent> ... -- <command> [args...]  add a local MCP server to the profile file
  *   <command> instances add <agent> ...      add an instance of a local server (named, or an environment's own)
- *   <command> login [agent] [--site <host>]  sign in to an OAuth agent ahead of time
- *   <command> logout [agent] [--site <host>] forget an agent's stored credentials (all its sites without --site)
+ *   <command> login [integration] [--site <host>]  sign in to an OAuth integration ahead of time
+ *   <command> logout [integration] [--site <host>] forget an integration's stored credentials (all its sites without --site)
  *   <command> sites add|remove <agent> <label> ...  add or remove a named site of a plain MCP agent
  *   <command> help | --help | -h             show the help page
  *   <command> --version | -v                 print the version
@@ -231,7 +231,7 @@ async function main(argv: string[]): Promise<void> {
       process.stdin.once('end', () => void server.close().catch(() => undefined));
       const loaded = [...served.integrations.keys()];
       log(
-        `${APP_NAME} ${VERSION} ready on stdio with agents: ${loaded.join(', ') || 'none'}` +
+        `${APP_NAME} ${VERSION} ready on stdio with integrations: ${loaded.join(', ') || 'none'}` +
           (activation.environment ? ` (environment ${activation.environment})` : ''),
       );
       return;

@@ -26,7 +26,7 @@ const ENV: ReadonlyArray<[string, string]> = [
   ['PTC_CREDENTIALS_DIR', 'saved sign-ins (default: <config dir>/credentials)'],
   ['PTC_USER_SITES', 'sites added by the user (default: <config dir>/user-sites.json)'],
   ['PTC_ENABLED', 'false loads no integrations (default: true)'],
-  ['PTC_ENV', 'the profile environment to load, or all for every agent (default: default, else every agent)'],
+  ['PTC_ENV', 'the profile environment to load, or all for every integration (default: default, else every integration)'],
   ['PTC_CALLBACK_PORT', 'OAuth loopback port (default: 33418)'],
   ['PTC_ASK_TIMEOUT_MS', 'how long ask_agent waits (default: 180000)'],
   ['PTC_REQUEST_TIMEOUT_MS', 'per HTTP request (default: 120000)'],
@@ -41,9 +41,16 @@ const ENV: ReadonlyArray<[string, string]> = [
   ['A2A_BRIDGE_*', 'the names before the rename; each is read when its PTC_ variable is not set'],
 ];
 
+/** Widest left column; a longer entry gets a line of its own, with its description on the next line. */
+const MAX_LEFT = 40;
+
 const table = (rows: ReadonlyArray<[string, string]>, indent = '  '): string => {
-  const width = Math.max(...rows.map(([left]) => left.length));
-  return rows.map(([left, right]) => `${indent}${left.padEnd(width)}  ${right}`).join('\n');
+  const width = Math.max(...rows.map(([left]) => left.length).filter((length) => length <= MAX_LEFT));
+  return rows
+    .map(([left, right]) =>
+      left.length > width ? `${indent}${left}\n${indent}${' '.repeat(width + 2)}${right}` : `${indent}${left.padEnd(width)}  ${right}`,
+    )
+    .join('\n');
 };
 
 /** The help page; `config` adds the paths actually in use. */
@@ -77,7 +84,7 @@ export function helpText(config?: Config): string {
     'Commands:',
     table(commands.map(([c, d]) => [c, d])),
     '',
-    '[agent] defaults to the default agent (Rovo without a profile file). <host> is a site such as abc.atlassian.net.',
+    '[integration] defaults to the default integration (Rovo without a profile file). <host> is a site such as abc.atlassian.net.',
     '',
     'MCP tools (used from an MCP client such as Claude):',
     TOOLS.map((t) => `  ${t.name}(${t.params})\n      ${t.summary}`).join('\n'),
