@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `ptc help` keeps its command column narrow: a long command gets its description on the next line. The help and the startup log say integration where they meant any integration, not only A2A agents.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added

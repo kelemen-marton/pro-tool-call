@@ -69,6 +69,16 @@ describe('MCP server', () => {
     await client.close();
   });
 
+  it('keeps the help page\'s columns narrow: a long command gets its description on the next line', () => {
+    const lines = helpText().split('\n');
+    const login = lines.find((l) => l.startsWith('  login '))!;
+    const column = login.indexOf('sign in ahead of time');
+    assert.ok(column > 0 && column <= 2 + 40 + 2, `descriptions start by column 44, not ${column}`);
+    const add = lines.findIndex((l) => l.startsWith('  integrations add '));
+    assert.equal(lines[add + 1]!.indexOf('add a local MCP server'), column, 'the long entry\'s description is on the next line, in the column');
+    assert.doesNotMatch(helpText(), /\[agent\]|every agent/);
+  });
+
   it('lists every configuration variable in server.json for the MCP Registry', async () => {
     const { readFile } = await import('node:fs/promises');
     // Variables are read in config.ts, and in activation.ts for the environment, as setting(env, '<name>') (or positiveInt, flag): PTC_<name>.
