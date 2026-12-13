@@ -18,13 +18,13 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
-import { claudeConnectorsCommand, connectorsMode } from './claude-connectors.ts';
+import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
 import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
 import { initProfiles } from './init.ts';
-import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions } from './profile-edit.ts';
+import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions, REPLACES_USAGE, settleReplaces, setReplacedConnectors } from './profile-edit.ts';
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
 import { connectorsPrompt } from './connectors-prompt.ts';
@@ -148,19 +148,34 @@ async function addLocalServer(file: string, kind: 'agents' | 'instances', args: 
     throw new Error(kind === 'agents' ? 'Usage: integrations add <name> [options] -- <command> [args...]' : 'Usage: instances add <agent> (<name> | --environment <environment>) [options] [-- args...]');
   }
   if (!options.yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
-  await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), {
-    yes: options.yes ?? false,
-    show: (text) => log(text),
-    confirm: async (question) => {
-      const rl = createInterface({ input: process.stdin, output: process.stderr });
-      try {
-        return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim());
-      } finally {
-        rl.close();
-      }
-    },
-  });
+  // The mapping is made when the integration is added: asked for unless given (or --yes).
+  if (kind === 'agents') await settleReplaces(agent, options, askLine);
+  await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), editDeps(options.yes));
 }
+
+/** `integrations replaces <name> [<connector>...]`. */
+async function setReplaces(file: string, args: string[]): Promise<void> {
+  const yes = args.includes('--yes') || args.includes('-y');
+  const [agent, ...connectors] = args.filter((a) => a !== '--yes' && a !== '-y');
+  if (!agent || agent.startsWith('-') || connectors.some((c) => c.startsWith('-'))) throw new Error(REPLACES_USAGE);
+  if (!yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
+  await editProfileFile(file, (raw) => setReplacedConnectors(raw, agent, connectors), editDeps(yes));
+}
+
+async function askLine(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+const editDeps = (yes = false) => ({
+  yes,
+  show: (text: string) => log(text),
+  confirm: async (question: string) => /^y(es)?$/i.test((await askLine(`${question} [y/N] `)).trim()),
+});
 
 async function main(argv: string[]): Promise<void> {
   const [first] = argv;
@@ -194,6 +209,10 @@ async function main(argv: string[]): Promise<void> {
   // Before the profiles are read: these change the file they come from.
   if ((first === 'integrations' || first === 'agents' || first === 'instances') && argv[1] === 'add') {
     await addLocalServer(config.profilesFile, first === 'instances' ? 'instances' : 'agents', argv.slice(2));
+    return;
+  }
+  if ((first === 'integrations' || first === 'agents') && argv[1] === 'replaces') {
+    await setReplaces(config.profilesFile, argv.slice(2));
     return;
   }
   const profiles = await loadProfiles(config.profilesFile);
@@ -248,7 +267,8 @@ async function main(argv: string[]): Promise<void> {
       const local = describeLocalServers(profiles);
       const environments = describeEnvironments(profiles);
       const remote: Profiles = { ...profiles, integrations: new Map([...profiles.integrations].filter(([, p]) => !p.local)) };
-      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}`);
+      const replaced = describeReplaced(profiles.integrations.values());
+      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}\n${replaced}`);
       return;
     }
     case 'login': {

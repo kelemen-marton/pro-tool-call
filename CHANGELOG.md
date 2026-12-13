@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `replacesConnectors` on an integration names the claude.ai connectors it takes over.
+- `replacesConnectors` on an integration names the claude.ai connectors it takes over (`[]` for none). `integrations add` records it with `--replaces <connector>` or `--no-replaces`, asks on the terminal when neither is given, and requires one with `--yes` (as when Claude adds an integration). `integrations replaces <name> [<connector>...]` sets it on any integration, and `integrations` lists it, flagging integrations where it isn't set.
 - A `connectors` prompt for clients other than Claude Code, such as Claude Desktop's chats: it saves the mode (hide, show, keep) and lists the claude.ai connectors named in `replacesConnectors` to switch by hand in the + menu. On standby, the server instructions list them to switch back on.
 
 ## [0.11.0] - 2026-12-13

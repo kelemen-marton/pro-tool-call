@@ -631,8 +631,9 @@ When the same MCP server runs as several instances (stage and production, or one
 - **`defaultSite`** (a label or alias) takes calls that name no site, and the result says so. Without it, the user is asked.
 - **`auth`** per site overrides the integration's, for instances with their own client registration or API key. Each site has its own sign-in, stored as `<integration>@<label>.json`.
 - **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions.
-  **`replacesConnectors`** (up to 20 names) lists the claude.ai connectors the integration takes over, for the
-  connectors prompt ([Registering with a client](#registering-with-a-client)) to name when switching modes. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
+  **`replacesConnectors`** (up to 20 names; `[]` for none) lists the claude.ai connectors the integration takes over,
+  set when the integration is added (see below). `pro-tool-call integrations` lists it for each integration, and those
+  where it isn't set yet. It is for the connectors prompt ([Registering with a client](#registering-with-a-client)) to name when switching modes. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
 - Named sites are for plain MCP mode; A2A agents list sites as hostnames, as before. `siteIdentity` needs hostname sites.
 
 #### Calling several sites at once
@@ -712,7 +713,15 @@ Put a flag and its value in one argument (`--root=${workspaceFolder}`), so nothi
 The same entries can be written from the command line. Each command shows the change, writes it only after you confirm (or with `--yes`), keeps the previous file as `<file>.bak`, and refuses a profile file you don't own. Everything after `--` is stored as given:
 
 ```bash
-pro-tool-call integrations add filesystem --description "Local files." -- npx -y @modelcontextprotocol/server-filesystem ~/Projects
+pro-tool-call integrations add filesystem --description "Local files." --no-replaces -- npx -y @modelcontextprotocol/server-filesystem ~/Projects
+```
+
+`integrations add` also records which claude.ai connectors the integration takes over (`replacesConnectors`): give
+`--replaces <connector>` for each, or `--no-replaces`. Without either it asks on the terminal, and with `--yes` (as when
+Claude adds the integration for you) it stops until one is given. For any integration, remote ones included:
+
+```bash
+pro-tool-call integrations replaces grafana "Grafana Cloud"
 ```
 
 ```bash

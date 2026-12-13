@@ -19,7 +19,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configDir } from './config.ts';
-import { APP_NAME, DISPLAY_NAME } from './meta.ts';
+import { APP_NAME, CLI_NAME, DISPLAY_NAME } from './meta.ts';
 import type { Integration } from './profiles.ts';
 
 export const CONNECTORS_VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
@@ -274,6 +274,16 @@ export function replacedConnectors(integrations: Iterable<Integration>): Array<{
     for (const connector of integration.replacesConnectors ?? []) by.set(connector, [...(by.get(connector) ?? []), integration.name]);
   }
   return [...by].sort(([a], [b]) => a.localeCompare(b)).map(([connector, names]) => ({ connector, by: names }));
+}
+
+/** Per integration, for `ptc integrations`: the connectors it takes over, none, or not said yet. */
+export function describeReplaced(integrations: Iterable<Integration>): string {
+  const lines = ['claude.ai connectors each integration takes over (replacesConnectors):'];
+  for (const p of integrations) {
+    const r = p.replacesConnectors;
+    lines.push(`- ${p.name}: ${r === undefined ? `not set; "${CLI_NAME} integrations replaces ${p.name} <connector>..." sets it (no names for none)` : r.length ? r.join(', ') : 'none'}`);
+  }
+  return lines.join('\n');
 }
 
 /** `Grafana Cloud (by grafana-test), Atlassian MCP (by rovo)`. */

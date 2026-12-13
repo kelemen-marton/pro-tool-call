@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { stat as fsStat } from 'node:fs/promises';
 import type { OwnershipDeps } from '../src/local.ts';
-import { addInstance, addLocalIntegration, describeChange, editProfileFile, parseLocalOptions } from '../src/profile-edit.ts';
+import { addInstance, addLocalIntegration, describeChange, editProfileFile, parseLocalOptions, setReplacedConnectors, settleReplaces } from '../src/profile-edit.ts';
+import { describeReplaced, replacedConnectors } from '../src/claude-connectors.ts';
+import { parseProfiles } from '../src/profiles.ts';
 
 const posix = process.platform !== 'win32';
 const ownership: OwnershipDeps = {
@@ -154,5 +156,59 @@ describe('profile edits: showing a change', () => {
   it('shows before and after', () => {
     const text = describeChange('/p/agents.json', { raw: {}, what: 'environments.work', before: 'rovo', after: { select: 'rovo, fs' } });
     assert.equal(text, 'In /p/agents.json, environments.work:\n  before:\n    "rovo"\n  after:\n    {\n      "select": "rovo, fs"\n    }');
+  });
+});
+
+describe('profile edits: the claude.ai connectors an integration takes over', () => {
+  const add = (args: string[]) => parseLocalOptions([...args, '--', 'npx', 'server'], 'agents').options;
+
+  it('takes --replaces (repeated) and --no-replaces, for integrations only', () => {
+    assert.deepEqual(add(['files', '--replaces', 'Google Drive', '--replaces', 'Dropbox']).replaces, ['Google Drive', 'Dropbox']);
+    assert.deepEqual(add(['files', '--no-replaces']).replaces, []);
+    assert.equal(add(['files']).replaces, undefined);
+    assert.throws(() => parseLocalOptions(['x', 'y', '--replaces', 'Slack'], 'instances'), /--replaces is for integrations add/);
+  });
+
+  it('asks on the terminal when not given, and requires it with --yes (as when Claude adds one)', async () => {
+    const asked: string[] = [];
+    const o = add(['files']);
+    await settleReplaces('files', o, async (q) => (asked.push(q), ' Google Drive, ,Dropbox '));
+    assert.deepEqual(o.replaces, ['Google Drive', 'Dropbox']);
+    assert.match(asked[0]!, /Which claude.ai connectors does files take over\?/);
+    const none = add(['files']);
+    await settleReplaces('files', none, async () => '');
+    assert.deepEqual(none.replaces, []);
+    await assert.rejects(settleReplaces('files', add(['files', '--yes']), async () => 'x'), /--replaces <connector> for each .*session_connectors_status.*--no-replaces for none/);
+    const given = add(['files', '--yes', '--no-replaces']);
+    await settleReplaces('files', given, async () => assert.fail('not asked'));
+    assert.deepEqual(given.replaces, []);
+  });
+
+  it('writes the list, an empty one for none, and keeps it when the integration is replaced without one', () => {
+    const first = addLocalIntegration({}, 'files', add(['files', '--replaces', 'Google Drive']));
+    assert.deepEqual((first.after as any).replacesConnectors, ['Google Drive']);
+    const again = addLocalIntegration(first.raw, 'files', { ...add(['files', '--replace']) });
+    assert.deepEqual((again.after as any).replacesConnectors, ['Google Drive']);
+    const none = addLocalIntegration(first.raw, 'files', add(['files', '--replace', '--no-replaces']));
+    assert.deepEqual((none.after as any).replacesConnectors, []);
+  });
+
+  it('integrations replaces sets it on any integration, remote ones too, and refuses unknown ones', async () => {
+    const change = setReplacedConnectors(START, 'rovo', ['Atlassian MCP', ' Atlassian MCP ', '']);
+    assert.deepEqual(change.raw.agents, { rovo: { preset: 'rovo', replacesConnectors: ['Atlassian MCP'] } });
+    assert.equal(change.what, 'agents.rovo.replacesConnectors');
+    assert.deepEqual((setReplacedConnectors(change.raw, 'rovo', []).raw.agents as any).rovo.replacesConnectors, []);
+    assert.throws(() => setReplacedConnectors(START, 'nobody', ['x']), /no integration nobody/);
+    assert.equal(await editProfileFile(file, (raw) => setReplacedConnectors(raw, 'rovo', ['Atlassian MCP']), { yes: true, ownership, show: (t) => shown.push(t), confirm: async () => false }), true);
+    assert.deepEqual((await read()).agents.rovo.replacesConnectors, ['Atlassian MCP']);
+  });
+
+  it('is listed per integration: the names, none, or not set with the command to set it', () => {
+    const profiles = parseProfiles({ integrations: { a: { preset: 'rovo', replacesConnectors: ['Slack'] }, b: { preset: 'rovo', replacesConnectors: [] }, c: { preset: 'rovo' } } });
+    assert.equal(
+      describeReplaced(profiles.integrations.values()),
+      'claude.ai connectors each integration takes over (replacesConnectors):\n- a: Slack\n- b: none\n- c: not set; "ptc integrations replaces c <connector>..." sets it (no names for none)',
+    );
+    assert.deepEqual(replacedConnectors(profiles.integrations.values()), [{ connector: 'Slack', by: ['a'] }]);
   });
 });

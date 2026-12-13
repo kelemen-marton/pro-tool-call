@@ -575,7 +575,7 @@ export interface Integration {
   defaultSite?: string;
   /** The user's note for the server instructions. */
   instructions?: string;
-  /** claude.ai connectors this integration takes over, by the name in Claude's + menu. */
+  /** claude.ai connectors this integration takes over, by the name in Claude's + menu; empty for none, unset when not said. */
   replacesConnectors?: string[];
   /** Which tools run on several sites at once (plain MCP mode). */
   fanOut?: FanOut;
@@ -721,7 +721,8 @@ export function resolveProfile(name: string, input: ProfileInput): Integration {
     tags: (merged.tags ?? []).map((t) => t.toLowerCase()),
     ...(defaultSite ? { defaultSite } : {}),
     ...(merged.instructions ? { instructions: merged.instructions } : {}),
-    ...(merged.replacesConnectors?.length ? { replacesConnectors: [...new Set(merged.replacesConnectors)] } : {}),
+    // An empty list says it takes over none; a missing one, that nobody said.
+    ...(merged.replacesConnectors ? { replacesConnectors: [...new Set(merged.replacesConnectors)] } : {}),
     ...(merged.fanOut !== undefined ? { fanOut: merged.fanOut } : {}),
     ...(merged.forwardedContent ? { forwardedContent: merged.forwardedContent } : {}),
     ...(merged.relay ? { relay: merged.relay } : {}),
