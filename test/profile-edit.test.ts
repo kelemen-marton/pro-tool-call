@@ -169,18 +169,26 @@ describe('profile edits: the claude.ai connectors an integration takes over', ()
     assert.throws(() => parseLocalOptions(['x', 'y', '--replaces', 'Slack'], 'instances'), /--replaces is for integrations add/);
   });
 
-  it('asks on the terminal when not given, and requires it with --yes (as when Claude adds one)', async () => {
+  it('asks on the terminal with the candidates numbered, and requires it with --yes, listing them', async () => {
+    const candidates = [
+      { name: 'Google Drive', source: 'claude.ai' as const },
+      { name: 'cloudflare-docs', source: 'Claude Code' as const },
+    ];
     const asked: string[] = [];
     const o = add(['files']);
-    await settleReplaces('files', o, async (q) => (asked.push(q), ' Google Drive, ,Dropbox '));
-    assert.deepEqual(o.replaces, ['Google Drive', 'Dropbox']);
-    assert.match(asked[0]!, /Which claude.ai connectors does files take over\?/);
+    await settleReplaces('files', o, async (q) => (asked.push(q), ' 2, ,Dropbox, 2 '), candidates);
+    assert.deepEqual(o.replaces, ['cloudflare-docs', 'Dropbox']);
+    assert.match(asked[0]!, /^Connectors and MCP servers on this computer:\n  1\. Google Drive \(claude\.ai\)\n  2\. cloudflare-docs \(Claude Code\)\nWhich of these, or other connectors in Claude's \+ menu, does files take over\?/);
     const none = add(['files']);
-    await settleReplaces('files', none, async () => '');
+    await settleReplaces('files', none, async () => '', []);
     assert.deepEqual(none.replaces, []);
-    await assert.rejects(settleReplaces('files', add(['files', '--yes']), async () => 'x'), /--replaces <connector> for each .*session_connectors_status.*--no-replaces for none/);
+    await assert.rejects(settleReplaces('files', add(['files']), async () => '3', candidates), /There is no candidate 3; give a number from 1 to 2, or a name/);
+    await assert.rejects(
+      settleReplaces('files', add(['files', '--yes']), async () => 'x', candidates),
+      /--replaces <connector> for each .*session_connectors_status.*--no-replaces for none\. Connectors and MCP servers on this computer: "Google Drive" \(claude\.ai\), "cloudflare-docs" \(Claude Code\)\./,
+    );
     const given = add(['files', '--yes', '--no-replaces']);
-    await settleReplaces('files', given, async () => assert.fail('not asked'));
+    await settleReplaces('files', given, async () => assert.fail('not asked'), candidates);
     assert.deepEqual(given.replaces, []);
   });
 

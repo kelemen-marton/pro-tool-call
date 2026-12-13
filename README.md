@@ -716,13 +716,20 @@ The same entries can be written from the command line. Each command shows the ch
 pro-tool-call integrations add filesystem --description "Local files." --no-replaces -- npx -y @modelcontextprotocol/server-filesystem ~/Projects
 ```
 
-`integrations add` also records which claude.ai connectors the integration takes over (`replacesConnectors`): give
-`--replaces <connector>` for each, or `--no-replaces`. Without either it asks on the terminal, and with `--yes` (as when
-Claude adds the integration for you) it stops until one is given. For any integration, remote ones included:
+`integrations add` also records which connectors the integration takes over (`replacesConnectors`): claude.ai
+connectors, or MCP servers configured in Claude Code or Claude Desktop. Give `--replaces <connector>` for each, or
+`--no-replaces`. Without either it asks on the terminal, listing the candidates numbered so you can answer `11, 3`; with
+`--yes` (as when Claude adds the integration for you) it stops until one is given, and names the candidates. For any
+integration, remote ones included (without names it asks; `--none` for none):
 
 ```bash
 pro-tool-call integrations replaces grafana "Grafana Cloud"
 ```
+
+`pro-tool-call claude-connectors list` shows the candidates. It reads them, without changing anything, from Claude
+Code's `~/.claude.json` (the claude.ai connectors Claude Code has connected, and its MCP servers, yours and each
+project's) and from Claude Desktop's `claude_desktop_config.json` and installed extensions. A claude.ai connector that
+Claude Code has never connected isn't listed: name it as Claude's **+** menu shows it.
 
 ```bash
 pro-tool-call instances add filesystem inbox -- ~/Downloads
@@ -922,7 +929,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 - **Profile `metadata` and `siteMetadata` are logged verbatim**, like the rest of the message. Never put secrets in them; header secrets belong in `auth.valueEnv`.
 - **Turn it off afterwards**, in the profile file too if you set it there. The log keeps your messages, which can contain confidential content, in a file the MCP client writes outside Pro-Tool-Call's private credentials folder.
 
-Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
+Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status|list`, `integrations replaces <name> [<connector>...]`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 

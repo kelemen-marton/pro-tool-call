@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, open, rename } from 'node:fs/promises';
 import { checkEnvironments } from './activation.ts';
+import { numberedCandidates, pickConnectors, type Candidate } from './connector-candidates.ts';
 import { localServersRefused, type OwnershipDeps } from './local.ts';
 import { checkLocalServers, integrationsKey, parseProfiles, readProfileFile, realOwnership } from './profiles.ts';
 
@@ -144,29 +145,34 @@ export function addLocalIntegration(raw: Json, agent: string, o: LocalOptions): 
   return { raw: { ...raw, [key]: { ...agents, [agent]: after } }, what: `${key}.${agent}`, before, after };
 }
 
-export const REPLACES_USAGE = 'Usage: integrations replaces <name> [<connector>...]  (the names in Claude\'s + menu; no names for none)';
+export const REPLACES_USAGE =
+  "Usage: integrations replaces <name> [<connector>... | --none] [--yes]  (the names in Claude's + menu, or from claude-connectors list; asks when none are given)";
 
-/** Why `integrations add` stops without a terminal to ask on: the mapping is made when the integration is added. */
-export const REPLACES_REQUIRED =
-  "Say which claude.ai connectors this integration takes over: --replaces <connector> for each (their names in Claude's + menu; " +
-  "in Claude Desktop's Code tab, the session_connectors_status tool lists them), or --no-replaces for none.";
+/** Why the mapping can't be asked for without a terminal (as when Claude runs the command), with the names to pick from. */
+export function replacesRequired(flags: { some: string; none: string }, candidates: readonly Candidate[]): string {
+  const names = candidates.length
+    ? ` Connectors and MCP servers on this computer: ${candidates.map((c) => `"${c.name}" (${c.source})`).join(', ')}.`
+    : '';
+  return (
+    `Say which connectors or MCP servers this integration takes over: ${flags.some} (their names in Claude's + menu; in Claude Desktop's ` +
+    `Code tab, the session_connectors_status tool lists them), or ${flags.none} for none.${names}`
+  );
+}
+
+/** The question asked on the terminal, with the candidates numbered. */
+export const replacesQuestion = (agent: string, candidates: readonly Candidate[]): string =>
+  (candidates.length ? `Connectors and MCP servers on this computer:\n${numberedCandidates(candidates)}\n` : '') +
+  `Which of these, or other connectors in Claude's + menu, does ${agent} take over? Numbers or names, comma-separated (Enter for none): `;
 
 /**
  * Settles `--replaces` before `integrations add` writes anything: asked on the terminal when not given, and required
  * with `--yes` (as when Claude adds the integration), so every integration added says which connectors it takes over.
  */
-export async function settleReplaces(agent: string, o: LocalOptions, ask: (question: string) => Promise<string>): Promise<void> {
+export async function settleReplaces(agent: string, o: LocalOptions, ask: (question: string) => Promise<string>, candidates: readonly Candidate[]): Promise<void> {
   if (o.replaces) return;
-  if (o.yes) throw new Error(REPLACES_REQUIRED);
-  o.replaces = connectorNames(await ask(`Which claude.ai connectors does ${agent} take over? Their names in Claude's + menu, comma-separated (Enter for none): `));
+  if (o.yes) throw new Error(replacesRequired({ some: '--replaces <connector> for each', none: '--no-replaces' }, candidates));
+  o.replaces = pickConnectors(await ask(replacesQuestion(agent, candidates)), candidates);
 }
-
-/** Splits what the user typed when asked: names separated by commas, blanks dropped. */
-export const connectorNames = (answer: string): string[] =>
-  answer
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
 
 /**
  * `integrations replaces <name> [<connector>...]`: the claude.ai connectors an integration takes over (`replacesConnectors`),

@@ -18,13 +18,14 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
+import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
 import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
 import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
 import { initProfiles } from './init.ts';
-import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions, REPLACES_USAGE, settleReplaces, setReplacedConnectors } from './profile-edit.ts';
+import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions, REPLACES_USAGE, replacesQuestion, replacesRequired, settleReplaces, setReplacedConnectors } from './profile-edit.ts';
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
 import { connectorsPrompt } from './connectors-prompt.ts';
@@ -149,16 +150,23 @@ async function addLocalServer(file: string, kind: 'agents' | 'instances', args: 
   }
   if (!options.yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
   // The mapping is made when the integration is added: asked for unless given (or --yes).
-  if (kind === 'agents') await settleReplaces(agent, options, askLine);
+  if (kind === 'agents') await settleReplaces(agent, options, askLine, await connectorCandidates());
   await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), editDeps(options.yes));
 }
 
 /** `integrations replaces <name> [<connector>...]`. */
 async function setReplaces(file: string, args: string[]): Promise<void> {
   const yes = args.includes('--yes') || args.includes('-y');
-  const [agent, ...connectors] = args.filter((a) => a !== '--yes' && a !== '-y');
-  if (!agent || agent.startsWith('-') || connectors.some((c) => c.startsWith('-'))) throw new Error(REPLACES_USAGE);
+  const none = args.includes('--none');
+  const [agent, ...given] = args.filter((a) => a !== '--yes' && a !== '-y' && a !== '--none');
+  if (!agent || agent.startsWith('-') || given.some((c) => c.startsWith('-')) || (none && given.length)) throw new Error(REPLACES_USAGE);
   if (!yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
+  let connectors = given;
+  if (!given.length && !none) {
+    const candidates = await connectorCandidates();
+    if (yes) throw new Error(replacesRequired({ some: 'the names after the integration', none: '--none' }, candidates));
+    connectors = pickConnectors(await askLine(replacesQuestion(agent, candidates)), candidates);
+  }
   await editProfileFile(file, (raw) => setReplacedConnectors(raw, agent, connectors), editDeps(yes));
 }
 

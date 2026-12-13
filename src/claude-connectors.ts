@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { configDir } from './config.ts';
 import { APP_NAME, CLI_NAME, DISPLAY_NAME } from './meta.ts';
 import type { Integration } from './profiles.ts';
+import { connectorCandidates, numberedCandidates } from './connector-candidates.ts';
 
 export const CONNECTORS_VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 /** The plugin as this repository's marketplace (`.claude-plugin/marketplace.json`) installs it. */
@@ -228,7 +229,7 @@ export function describeConnectors(state: ConnectorsState): string {
   return lines.join('\n');
 }
 
-const USAGE = 'Usage: claude-connectors hide [--turned-off <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json]';
+const USAGE = 'Usage: claude-connectors hide [--turned-off <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json]';
 
 /** Splits `--turned-off a b --turned-on c` (each flag takes the names after it). */
 function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean } {
@@ -248,6 +249,14 @@ function parseNames(args: string[]): { off: string[]; on: string[]; json: boolea
 
 export async function claudeConnectorsCommand(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const [action = 'status', ...extra] = args;
+  if (action === 'list') {
+    if (extra.some((a) => a !== '--json')) throw new Error(USAGE);
+    const candidates = await connectorCandidates(env);
+    if (extra.length) return JSON.stringify(candidates);
+    return candidates.length
+      ? `Connectors and MCP servers on this computer, for replacesConnectors (claude.ai ones as far as Claude Code has connected them):\n${numberedCandidates(candidates)}`
+      : "No connectors or MCP servers found in Claude Code's or Claude Desktop's files; use the names in Claude's + menu.";
+  }
   if (!['hide', 'show', 'keep', 'status'].includes(action)) throw new Error(USAGE);
   const { off, on, json } = parseNames(extra);
   if (action === 'status') {
