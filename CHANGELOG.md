@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 ### Added
 
 - `replacesConnectors` on an integration names the claude.ai connectors it takes over (`[]` for none). `integrations add` records it with `--replaces <connector>` or `--no-replaces`, asks on the terminal when neither is given, and requires one with `--yes` (as when Claude adds an integration). `integrations replaces <name> [<connector>... | --none]` sets it on any integration, and `integrations` lists it, flagging integrations where it isn't set.
@@ -16,8 +18,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `integrations add --yes` stops unless `--replaces <connector>` or `--no-replaces` is given, so every integration added says which connectors it takes over. Scripts that add integrations need one of the two.
+- Connector names (in `replacesConnectors`, and those read for `overview` and `claude-connectors list`) refuse control characters, line separators, text-direction marks and every other invisible format character (zero-width and tag characters), private-use and unassigned characters. Only regular files are read for them.
 - The profile file must be a regular file of at most 10 MB; a pipe or device in its place is refused instead of read.
-- Names (`replacesConnectors`, and those read for `overview` and `claude-connectors list`) also refuse every invisible format character (zero-width characters, tag characters), private-use and unassigned characters.
 
 ## [0.11.0] - 2026-12-13
 
