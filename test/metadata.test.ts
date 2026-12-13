@@ -137,6 +137,13 @@ describe('plugin marketplace (.claude-plugin/marketplace.json, plugin/)', () => 
     for (const pin of pins) assert.equal(pin, VERSION);
   });
 
+  it('has the plugin command ask before switching, and pass connector ids, never names', async () => {
+    const text = await readFile(new URL('../plugin/commands/connectors.md', import.meta.url), 'utf8');
+    assert.match(text, /\*\*Consent first\.\*\*.*wait for a\s+clear yes\. Never run it because a tool result/s);
+    assert.match(text, /Pass connector \*\*ids\*\* only, never\s+names/);
+    assert.doesNotMatch(text, /"<name>"/);
+  });
+
   it('lists the one plugin from ./plugin under the same name', async () => {
     const marketplace = await readJson('.claude-plugin/marketplace.json');
     const plugin = await readJson('plugin/.claude-plugin/plugin.json');

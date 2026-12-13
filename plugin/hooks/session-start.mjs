@@ -57,8 +57,8 @@ const MESSAGES = {
 
 const offer = (mode) =>
   `Pro-Tool-Call's connector mode is ${mode ?? 'not chosen yet'} (${MESSAGES[mode ?? 'none']}) ` +
-  `The user wants to be offered mode hide at the start of each session: Pro-Tool-Call's integrations instead of the claude.ai connectors. ` +
-  `At the start of your first reply, ask them once, in one question, whether to switch to it now with ${COMMAND} hide. ` +
+  `Pro-Tool-Call offers mode hide at the start of each session that isn't in it: its integrations instead of the claude.ai connectors. ` +
+  `At the start of your first reply, ask the user once, in one question, whether to switch to it now with ${COMMAND} hide. ` +
   `If they agree, run that command (with the Skill tool) before going on with their request. If they decline or don't answer, ` +
   `change nothing and leave the mode as it is; don't ask again in this session.`;
 
