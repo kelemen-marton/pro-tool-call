@@ -1,14 +1,16 @@
 ---
-description: Use Pro-Tool-Call instead of the claude.ai connectors, or the reverse, or both (hide | show | keep | status)
+description: Use Pro-Tool-Call's integrations instead of the claude.ai connectors, or the reverse, or both (hide | show | keep | status)
 argument-hint: hide | show | keep | status
 ---
 
 Switch between Pro-Tool-Call and the connectors of the user's claude.ai account. Mode: `$ARGUMENTS` (`status` if empty).
 
-- `hide`: Pro-Tool-Call only. Every claude.ai connector is switched off.
-- `show`: the claude.ai connectors only. Pro-Tool-Call's plugin is disabled.
+- `hide`: Pro-Tool-Call's integrations only. Every claude.ai connector is switched off.
+- `show`: the claude.ai connectors only. Pro-Tool-Call stays enabled but on standby: it loads no integrations.
 - `keep`: both.
 - `status`: report, change nothing.
+
+The Pro-Tool-Call plugin stays enabled in every mode; only what it loads changes.
 
 Two places hold the setting. Do both parts that apply, in this order.
 
@@ -24,7 +26,7 @@ Two places hold the setting. Do both parts that apply, in this order.
    If the tool isn't available (Claude Code in a terminal), skip this part and say that the account's connectors
    can only be switched from Claude Desktop's Code tab, or by the user in claude.ai's settings.
 
-2. **Claude Code's settings (every session).** Run one command, quoting each connector name:
+2. **The saved mode and Claude Code's settings (every session).** Run one command, quoting each connector name:
    - `hide`: `npx -y pro-tool-call@0.10.0 claude-connectors hide --turned-off "<name>" ...` (the names from part 1; none if nothing was switched)
    - `show`: `npx -y pro-tool-call@0.10.0 claude-connectors show --turned-on "<name>" ...`
    - `keep`: `npx -y pro-tool-call@0.10.0 claude-connectors keep --turned-on "<name>" ...`
@@ -32,6 +34,8 @@ Two places hold the setting. Do both parts that apply, in this order.
 
 Then report in a few lines what changed. Include that:
 - the account switches also apply to claude.ai chats and to the user's other sessions;
-- Claude Code's settings apply to sessions started from now on, while this one keeps the tools it loaded.
+- the new mode applies to sessions started from now on (Pro-Tool-Call's integrations, and Claude Code's settings),
+  while this one keeps the tools it loaded.
 
-If a switch fails or is declined, run part 2 only with the names that did switch, and say which didn't.
+If a switch fails or is declined, run part 2 only with the names that did switch, and say which didn't. If the
+user declines the whole change, run nothing: the mode stays as it was.

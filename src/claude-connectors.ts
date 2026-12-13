@@ -1,11 +1,13 @@
 /**
- * `ptc claude-connectors hide|show|keep|status`: Pro-Tool-Call or the connectors of the user's claude.ai account,
- * or both. Claude Code in a terminal loads those connectors unless `ENABLE_CLAUDEAI_MCP_SERVERS` is false in its
- * settings:
- * - `hide` sets it to false and enables the Pro-Tool-Call plugin;
- * - `show` removes it and disables the plugin;
- * - `keep` sets it to true and enables the plugin, so the plugin's SessionStart hook leaves it alone.
- * Only those entries of the user's Claude Code settings file change, and the file is replaced in one step.
+ * `ptc claude-connectors hide|show|keep|status`: Pro-Tool-Call's integrations or the connectors of the user's
+ * claude.ai account, or both. The mode is saved in `claude-connectors.json` in Pro-Tool-Call's config folder:
+ * - `hide`: the integrations, not the connectors;
+ * - `show`: the connectors; Pro-Tool-Call stays enabled but on standby, loading no integrations;
+ * - `keep`: both.
+ * The Pro-Tool-Call plugin stays enabled in every mode, so its command and start-up reminder keep working. Claude
+ * Code in a terminal loads the connectors unless `ENABLE_CLAUDEAI_MCP_SERVERS` is false in its settings: `hide`
+ * sets it to false, `keep` to true (which the plugin's SessionStart hook leaves alone), and `show` removes it. Only
+ * those entries of the user's Claude Code settings file change, and the file is replaced in one step.
  *
  * Claude Desktop's Code tab attaches the account's connectors itself, whatever the variable says. There the plugin's
  * `/pro-tool-call:connectors` command has Claude switch them (an account-wide switch only the app offers), and it
@@ -82,7 +84,7 @@ export interface ConnectorsState {
   recordFile: string;
 }
 
-/** The record of switched-off account connectors, in Pro-Tool-Call's config folder. */
+/** The saved mode and the switched-off account connectors, in Pro-Tool-Call's config folder. */
 export const connectorsRecordFile = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'claude-connectors.json');
 const MAX_RECORDED = 100;
 const MAX_NAME = 200;
@@ -94,8 +96,25 @@ export function connectorName(raw: string): string {
   return name;
 }
 
-async function readRecord(file: string): Promise<string[]> {
+const MODE_NAMES: readonly ConnectorsMode[] = ['hide', 'show', 'keep'];
+
+interface ConnectorsRecord {
+  mode?: ConnectorsMode;
+  turnedOff: string[];
+}
+
+async function readRecord(file: string): Promise<ConnectorsRecord> {
   const record = await readJson(file, {}).catch(() => ({}) as Json);
+  const mode = MODE_NAMES.find((m) => m === record['mode']);
+  return { ...(mode ? { mode } : {}), turnedOff: recordedNames(record) };
+}
+
+/** The mode saved by the last `hide`, `show` or `keep`; unset before the first one. */
+export async function connectorsMode(env: NodeJS.ProcessEnv = process.env): Promise<ConnectorsMode | undefined> {
+  return (await readRecord(connectorsRecordFile(env))).mode;
+}
+
+function recordedNames(record: Json): string[] {
   const names = Array.isArray(record['turnedOff']) ? record['turnedOff'] : [];
   return [...new Set(names.filter((n): n is string => typeof n === 'string').flatMap((n) => {
     try {
@@ -115,10 +134,11 @@ export async function connectorsState(env: NodeJS.ProcessEnv = process.env): Pro
   const hidden = isOff(value);
   const keptOn = !hidden && value !== undefined && String(value).trim() !== '';
   const plugins = (await installedPlugins(dir)).map((id) => ({ id, enabled: enabled[id] === true }));
-  // Without the variable, an enabled plugin's hook hides the connectors from the next session on.
-  const mode: ConnectorsMode = hidden ? 'hide' : keptOn ? 'keep' : plugins.some((p) => p.enabled) ? 'hide' : 'show';
   const recordFile = connectorsRecordFile(env);
-  return { settingsFile, hidden, keptOn, plugins, mode, turnedOff: await readRecord(recordFile), recordFile };
+  const record = await readRecord(recordFile);
+  // Before the first hide, show or keep: what the settings say (an enabled plugin's hook hides the connectors).
+  const mode: ConnectorsMode = record.mode ?? (hidden ? 'hide' : keptOn ? 'keep' : plugins.some((p) => p.enabled) ? 'hide' : 'show');
+  return { settingsFile, hidden, keptOn, plugins, mode, turnedOff: record.turnedOff, recordFile };
 }
 
 /** Writes through a temporary file next to it, keeping the file's mode. */
@@ -138,20 +158,22 @@ async function writeJson(file: string, value: Json): Promise<void> {
   }
 }
 
-/** Records account connectors switched off (`off`) or back on, keeping the others. */
-export async function recordConnectors(off: readonly string[], on: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  if (!off.length && !on.length) return;
+/** Saves the mode, and the account connectors switched off (`off`) or back on, keeping the others. */
+export async function recordConnectors(mode: ConnectorsMode, off: readonly string[], on: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const file = connectorsRecordFile(env);
+  const record = await readRecord(file);
   const back = new Set(on.map(connectorName));
-  const names = [...new Set([...(await readRecord(file)), ...off.map(connectorName)])].filter((n) => !back.has(n));
+  const names = [...new Set([...record.turnedOff, ...off.map(connectorName)])].filter((n) => !back.has(n));
   if (names.length > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
+  if (record.mode === mode && JSON.stringify(names) === JSON.stringify(record.turnedOff)) return false;
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeJson(file, { turnedOff: names });
+  await writeJson(file, { mode, turnedOff: names });
+  return true;
 }
 
 /**
- * Hides (`hide`) or shows (`show`) the claude.ai connectors, enabling or disabling the Pro-Tool-Call plugin with
- * them, or keeps both on (`keep`).
+ * Sets Claude Code's settings for a mode: the variable (false for `hide`, true for `keep`, removed for `show`), and
+ * the Pro-Tool-Call plugin enabled in every mode (on `show`, it stands by).
  */
 export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.ProcessEnv = process.env): Promise<{ state: ConnectorsState; changed: boolean }> {
   if (typeof mode === 'boolean') mode = mode ? 'hide' : 'show';
@@ -169,7 +191,7 @@ export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.
 
   if (mode === 'show') delete vars[CONNECTORS_VARIABLE];
   else vars[CONNECTORS_VARIABLE] = mode === 'hide' ? 'false' : 'true';
-  for (const id of await installedPlugins(dir)) enabled[id] = mode !== 'show';
+  for (const id of await installedPlugins(dir)) enabled[id] = true;
 
   const next: Json = { ...settings };
   if (Object.keys(vars).length) next['env'] = vars;
@@ -182,7 +204,7 @@ export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.
 
 const MODES: Record<ConnectorsMode, string> = {
   hide: `${DISPLAY_NAME} instead of the claude.ai connectors`,
-  show: `the claude.ai connectors instead of ${DISPLAY_NAME}`,
+  show: `the claude.ai connectors; ${DISPLAY_NAME} on standby, loading no integrations`,
   keep: `${DISPLAY_NAME} and the claude.ai connectors`,
 };
 
@@ -230,15 +252,13 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     return json ? JSON.stringify({ mode: state.mode, turnedOff: state.turnedOff, plugins: state.plugins, settingsFile: state.settingsFile }) : describeConnectors(state);
   }
   if (json || (action === 'hide' && on.length) || (action !== 'hide' && off.length)) throw new Error(USAGE);
-  await recordConnectors(off, on, env);
+  const recorded = await recordConnectors(action as ConnectorsMode, off, on, env);
   const { state, changed } = await setConnectors(action as ConnectorsMode, env);
   return [
     describeConnectors(state),
-    changed
-      ? 'Claude Code sessions started from now on use this; sessions already open keep what they loaded.'
-      : off.length || on.length
-        ? 'Recorded the switched connectors; the settings already matched.'
-        : 'Nothing to change.',
+    changed || recorded
+      ? 'Sessions started from now on use this; sessions already open keep what they loaded.'
+      : 'Nothing to change.',
     ...(action !== 'show' && !state.plugins.length ? [`Without the plugin, register ${APP_NAME} with Claude Code yourself (see the README).`] : []),
   ].join('\n');
 }

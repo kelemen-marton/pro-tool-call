@@ -165,7 +165,7 @@ describe('router: activation', () => {
     const all = profiles({ default: 'rovo' });
     const off = activate(all, { A2A_BRIDGE_ENABLED: 'false', A2A_BRIDGE_ENV: 'default' });
     assert.equal(off.profiles.integrations.size, 0);
-    assert.match(describeActivation(off, all)!, /loads no agents in this environment: A2A_BRIDGE_ENABLED=false/);
+    assert.match(describeActivation(off, all)!, /loads no integrations: A2A_BRIDGE_ENABLED=false/);
     const unknown = activate(all, { A2A_BRIDGE_ENV: 'paymnts' });
     assert.equal(unknown.profiles.integrations.size, 0);
     assert.match(unknown.disabled!, /A2A_BRIDGE_ENV=paymnts matches no environment in the profile \(it has: default\)/);
@@ -211,7 +211,7 @@ describe('router: the server in an environment', () => {
     const config = loadConfig({ A2A_BRIDGE_CREDENTIALS_DIR: '/nonexistent/a2a-router-test' });
     for (const [env, tools, note] of [
       [{ A2A_BRIDGE_ENV: 'work' }, true, /Environment: work \(A2A_BRIDGE_ENV\)\./],
-      [{ A2A_BRIDGE_ENABLED: 'false' }, false, /loads no agents in this environment: A2A_BRIDGE_ENABLED=false/],
+      [{ A2A_BRIDGE_ENABLED: 'false' }, false, /loads no integrations: A2A_BRIDGE_ENABLED=false/],
     ] as const) {
       const activation = activate(all, env);
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

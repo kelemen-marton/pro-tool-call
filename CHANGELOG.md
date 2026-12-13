@@ -8,12 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `ptc claude-connectors keep` keeps Pro-Tool-Call and the claude.ai connectors both on (`ENABLE_CLAUDEAI_MCP_SERVERS=true`, which the plugin's SessionStart hook leaves alone).
-- The plugin's `/pro-tool-call:connectors hide|show|keep|status` command. In Claude Desktop's Code tab, which attaches the account's connectors whatever Claude Code's settings say, Claude switches the account's connectors with the app's tool, then runs `claude-connectors`. `hide` records which it switched off (`claude-connectors.json` in the config folder, `--turned-off`), so `show` and `keep` turn exactly those back on (`--turned-on`). While hiding, a new Claude Desktop session asks once whether to switch connectors that are still on.
+- Three connector modes: `hide` (Pro-Tool-Call's integrations, not the claude.ai connectors), `show` (the connectors, with Pro-Tool-Call on standby, loading no integrations) and the new `keep` (both). `ptc claude-connectors <mode>` saves the mode in `claude-connectors.json` in the config folder; the server follows it from the next session.
+- The plugin's `/pro-tool-call:connectors hide|show|keep|status` command. In Claude Desktop's Code tab, which attaches the account's connectors whatever Claude Code's settings say, Claude switches the account's connectors with the app's tool, then runs `claude-connectors`. `hide` records which it switched off (`--turned-off`), so `show` and `keep` turn exactly those back on (`--turned-on`).
 - `ptc claude-connectors status` names the mode, and `--json` gives it with the recorded connectors.
 
 ### Changed
 
+- The plugin stays enabled in every connector mode: `show` no longer disables it, and puts it on standby instead. Its SessionStart hook changes no settings any more: it says which mode is in effect and, unless it is `hide`, has Claude offer once to switch to it (on new and cleared sessions, no longer on resumed ones).
 - `ptc help` keeps its command column narrow: a long command gets its description on the next line. The help and the startup log say integration where they meant any integration, not only A2A agents.
 
 ## [0.10.0] - 2026-12-10
