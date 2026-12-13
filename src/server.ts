@@ -24,7 +24,7 @@ import { currentTrace, inTrace } from './trace.ts';
 import { currentTask, isInterruptedState, isTerminalState, SessionStore, type SessionRecord } from './sessions.ts';
 import { describeSkills, MEDIA_TYPE_SCHEMAS, planSkill, skillCatalog, type SkillPlan } from './skills.ts';
 import { connectToolName, ForwardedMcpServer, prefixOf, SITE_ARG } from './plain.ts';
-import { relayCapabilities, RelayRouter } from './plain-relay.ts';
+import { relayCapabilities, RelayRouter, type LocalPrompt } from './plain-relay.ts';
 import { addToProfile, deleteUserSite, removeFromProfile, saveUserSite } from './user-sites.ts';
 
 const MAX_MESSAGE_CHARS = 20_000;
@@ -147,7 +147,15 @@ export function createServer(
     now = Date.now,
     plainStartup = true,
     activationNote,
-  }: { now?: () => number; plainStartup?: boolean; /** Which environment is loaded (activation.ts), for the instructions. */ activationNote?: string } = {},
+    localPrompts = [],
+  }: {
+    now?: () => number;
+    plainStartup?: boolean;
+    /** Which environment is loaded (activation.ts), for the instructions. */
+    activationNote?: string;
+    /** Pro-Tool-Call's own prompts (connectors-prompt.ts), given the connected client's name. */
+    localPrompts?: ReadonlyArray<(clientName: () => string | undefined) => LocalPrompt>;
+  } = {},
 ): McpServer {
   /**
    * Connections per agent and site, made lazily so the server starts instantly
@@ -518,7 +526,7 @@ export function createServer(
     );
   };
 
-  const relayed = relayCapabilities(plainProfiles);
+  const relayed = relayCapabilities(plainProfiles, localPrompts.length > 0);
   const server = new McpServer(
     { name: APP_NAME, title: DISPLAY_NAME, version: VERSION, description: DESCRIPTION, websiteUrl: REPOSITORY_URL, icons: ICONS },
     {
@@ -541,7 +549,7 @@ export function createServer(
       debouncedNotificationMethods: ['notifications/tools/list_changed', 'notifications/resources/list_changed', 'notifications/prompts/list_changed'],
       // Plain-mode sites' log messages are passed on (see ForwardedMcpServer); resources, prompts and
       // completions only for agents that opt in (plain-relay.ts).
-      ...(plainProfiles.length ? { capabilities: { logging: {}, ...relayed } } : {}),
+      ...(plainProfiles.length || localPrompts.length ? { capabilities: { ...(plainProfiles.length ? { logging: {} } : {}), ...relayed } } : {}),
     },
   );
 
@@ -1080,7 +1088,12 @@ export function createServer(
     });
   }
   if (Object.keys(relayed).length) {
-    new RelayRouter({ servers: forwardedServers, askForSite: (p, sites) => askForSite(p, sites, SITE_ARG) }).register(server.server, relayed);
+    const name = (): string | undefined => server.server.getClientVersion()?.name;
+    new RelayRouter({
+      servers: forwardedServers,
+      askForSite: (p, sites) => askForSite(p, sites, SITE_ARG),
+      localPrompts: localPrompts.map((make) => make(name)),
+    }).register(server.server, relayed);
   }
   // Whether views are forwarded depends on the client, known once it has connected.
   if (forwardedServers.size) {

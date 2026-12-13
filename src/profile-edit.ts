@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, open, rename } from 'node:fs/promises';
 import { checkEnvironments } from './activation.ts';
+import { numberedCandidates, pickConnectors, type Candidate } from './connector-candidates.ts';
 import { localServersRefused, type OwnershipDeps } from './local.ts';
 import { checkLocalServers, integrationsKey, parseProfiles, readProfileFile, realOwnership } from './profiles.ts';
 
@@ -25,6 +26,8 @@ export interface LocalOptions {
   noInheritArgs?: boolean;
   /** `--environment <name>` (instances only): the environment's own instance. */
   environment?: string;
+  /** `--replaces <connector>` (integrations only): the claude.ai connectors it takes over. */
+  replaces?: string[];
   replace?: boolean;
   yes?: boolean;
   /** Everything after `--`. */
@@ -32,7 +35,7 @@ export interface LocalOptions {
 }
 
 const usage = {
-  agents: 'Usage: integrations add <name> [--description <text>] [--var NAME=value]... [--secret-var NAME=PTC_SECRET_...]... [--cwd <folder>] [--replace] [--yes] -- <command> [args...]',
+  agents: 'Usage: integrations add <name> [--description <text>] [--replaces <connector>... | --no-replaces] [--var NAME=value]... [--secret-var NAME=PTC_SECRET_...]... [--cwd <folder>] [--replace] [--yes] -- <command> [args...]',
   instances:
     'Usage: instances add <agent> (<name> | --environment <environment>) [--var NAME=value]... [--secret-var NAME=PTC_SECRET_...]... [--cwd <folder>] [--no-inherit-args] [--replace] [--yes] [-- args...]',
 };
@@ -81,6 +84,14 @@ export function parseLocalOptions(args: string[], kind: keyof typeof usage): { p
         if (kind !== 'instances') throw new Error(`--no-inherit-args is for instances add.\n${usage[kind]}`);
         options.noInheritArgs = true;
         break;
+      case '--replaces':
+        if (kind !== 'agents') throw new Error(`--replaces is for integrations add.\n${usage[kind]}`);
+        options.replaces = [...(options.replaces ?? []), value(i++, arg)];
+        break;
+      case '--no-replaces':
+        if (kind !== 'agents') throw new Error(`--no-replaces is for integrations add.\n${usage[kind]}`);
+        options.replaces = [];
+        break;
       case '--replace':
         options.replace = true;
         break;
@@ -127,10 +138,55 @@ export function addLocalIntegration(raw: Json, agent: string, o: LocalOptions): 
     mcpMode: 'plain',
     ...(o.description ? { description: o.description } : {}),
     mcpTools: { command, ...(args.length ? { args } : {}), ...serverFields(o) },
-    // Its named instances stay when the agent is replaced.
+    // Its named instances and the connectors it takes over stay when the agent is replaced, unless given again.
+    ...(o.replaces ? { replacesConnectors: o.replaces } : isObject(before) && Array.isArray(before.replacesConnectors) ? { replacesConnectors: before.replacesConnectors } : {}),
     ...(isObject(before) && isObject(before.instances) ? { instances: before.instances } : {}),
   };
   return { raw: { ...raw, [key]: { ...agents, [agent]: after } }, what: `${key}.${agent}`, before, after };
+}
+
+export const REPLACES_USAGE =
+  "Usage: integrations replaces <name> [<connector>... | --none] [--yes]  (the names in Claude's + menu, or from claude-connectors list; asks when none are given)";
+
+/** Why the mapping can't be asked for without a terminal (as when Claude runs the command), with the names to pick from. */
+export function replacesRequired(flags: { some: string; none: string }, candidates: readonly Candidate[]): string {
+  const names = candidates.length
+    ? ` Connectors and MCP servers on this computer: ${candidates.map((c) => `"${c.name}" (${c.source})`).join(', ')}.`
+    : '';
+  return (
+    `Say which connectors or MCP servers this integration takes over: ${flags.some} (their names in Claude's + menu; in Claude Desktop's ` +
+    `Code tab, the session_connectors_status tool lists them), or ${flags.none} for none.${names}`
+  );
+}
+
+/** The question asked on the terminal, with the candidates numbered. */
+export const replacesQuestion = (agent: string, candidates: readonly Candidate[]): string =>
+  (candidates.length ? `Connectors and MCP servers on this computer:\n${numberedCandidates(candidates)}\n` : '') +
+  `Which of these, or other connectors in Claude's + menu, does ${agent} take over? Numbers or names, comma-separated (Enter for none): `;
+
+/**
+ * Settles `--replaces` before `integrations add` writes anything: asked on the terminal when not given, and required
+ * with `--yes` (as when Claude adds the integration), so every integration added says which connectors it takes over.
+ */
+export async function settleReplaces(agent: string, o: LocalOptions, ask: (question: string) => Promise<string>, candidates: readonly Candidate[]): Promise<void> {
+  if (o.replaces) return;
+  if (o.yes) throw new Error(replacesRequired({ some: '--replaces <connector> for each', none: '--no-replaces' }, candidates));
+  o.replaces = pickConnectors(await ask(replacesQuestion(agent, candidates)), candidates);
+}
+
+/**
+ * `integrations replaces <name> [<connector>...]`: the claude.ai connectors an integration takes over (`replacesConnectors`),
+ * for any integration in the file, remote ones included; no names removes the list.
+ */
+export function setReplacedConnectors(raw: Json, agent: string, connectors: string[]): ProfileChange {
+  const key = integrationsKey(raw);
+  const agents = isObject(raw[key]) ? raw[key] : {};
+  const entry = agents[agent];
+  if (!isObject(entry)) throw new Error(`There is no integration ${agent} in the profile file`);
+  const { replacesConnectors: before, ...rest } = entry;
+  const names = [...new Set(connectors.map((c) => c.trim()).filter(Boolean))];
+  // No names is said explicitly: it takes over none.
+  return { raw: { ...raw, [key]: { ...agents, [agent]: { ...rest, replacesConnectors: names } } }, what: `${key}.${agent}.replacesConnectors`, before, after: names };
 }
 
 /** Adds `agent` to an environment's selectors, unless it is there already. */

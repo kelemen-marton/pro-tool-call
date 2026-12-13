@@ -23,6 +23,7 @@ import {
   SubscribeRequestSchema,
   UnsubscribeRequestSchema,
   type CompleteResult,
+  type GetPromptResult,
   type Prompt,
   type ReadResourceResult,
   type Resource,
@@ -66,12 +67,22 @@ const MAX_COMPLETIONS = 100;
 export const forwardsResources = (profile: Integration): boolean => profile.mcpMode === 'plain' && profile.relay?.resources === true;
 export const forwardsPrompts = (profile: Integration): boolean => profile.mcpMode === 'plain' && profile.relay?.prompts === true;
 
-/** What the bridge offers the client for the active agents: nothing unless some agent opts in. */
-export function relayCapabilities(profiles: readonly Integration[]): ServerCapabilities {
+/** A prompt of Pro-Tool-Call's own, offered next to the forwarded ones. */
+export interface LocalPrompt {
+  prompt: Prompt;
+  /** Whether the connected client gets it (default: yes). */
+  offered?(): boolean;
+  get(args: Record<string, string>): Promise<GetPromptResult>;
+  /** Values for an argument that start with `value`. */
+  complete?(argument: string, value: string): string[];
+}
+
+/** What the bridge offers the client for the active agents (and its own prompts): nothing unless some agent opts in. */
+export function relayCapabilities(profiles: readonly Integration[], localPrompts = false): ServerCapabilities {
   const resources = profiles.some(forwardsResources);
   // Views are read as resources, so agents that may forward them need resources/read (and nothing more).
   const views = profiles.some(forwardsApps);
-  const prompts = profiles.some(forwardsPrompts);
+  const prompts = localPrompts || profiles.some(forwardsPrompts);
   return {
     ...(resources ? { resources: { subscribe: true, listChanged: true } } : views ? { resources: {} } : {}),
     ...(prompts ? { prompts: { listChanged: true } } : {}),
@@ -184,6 +195,8 @@ export interface RelayRouterDeps {
   askForSite(profile: Integration, sites: string[]): Promise<string>;
   /** How long a site may take to list (default `SITE_LIST_DEADLINE_MS`); for tests. */
   listDeadlineMs?: number;
+  /** Pro-Tool-Call's own prompts. Their names hold no `__`, so they never clash with forwarded ones. */
+  localPrompts?: readonly LocalPrompt[];
 }
 
 /** Handles resources, prompts and completions for the plain agents that forward them. */
@@ -255,8 +268,12 @@ export class RelayRouter {
       });
     }
     if (capabilities.prompts) {
-      server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [...(await this.#listPrompts()).values()].map((p) => p.prompt) }));
+      server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+        prompts: [...this.#localPrompts().map((p) => p.prompt), ...[...(await this.#listPrompts()).values()].map((p) => p.prompt)],
+      }));
       server.setRequestHandler(GetPromptRequestSchema, async (req) => {
+        const local = this.#localPrompts().find((p) => p.prompt.name === req.params.name);
+        if (local) return local.get(req.params.arguments ?? {});
         const exposed = await this.#prompt(req.params.name);
         const { [SITE_ARG]: given, ...args } = req.params.arguments ?? {};
         const site = await this.#promptSite(exposed, given);
@@ -274,6 +291,11 @@ export class RelayRouter {
         let upstreamRef: typeof ref;
         const contextArgs = { ...(context?.arguments ?? {}) };
         if (ref.type === 'ref/prompt') {
+          const local = this.#localPrompts().find((p) => p.prompt.name === ref.name);
+          if (local) {
+            const values = (local.complete?.(argument.name, argument.value) ?? []).slice(0, MAX_COMPLETIONS);
+            return { completion: { values, total: values.length, hasMore: false } };
+          }
           const exposed = await this.#prompt(ref.name).catch(() => undefined);
           if (!exposed) return empty;
           const offering = exposed.sites.filter((s): s is string => s !== undefined);
@@ -349,6 +371,10 @@ export class RelayRouter {
   }
 
   /** Every forwarding agent's prompts, listed from its sites (without signing in) and merged by name. */
+  #localPrompts(): LocalPrompt[] {
+    return (this.#deps.localPrompts ?? []).filter((p) => p.offered?.() ?? true);
+  }
+
   async #listPrompts(): Promise<Map<string, ExposedPrompt>> {
     const prompts = new Map<string, ExposedPrompt>();
     const perAgent = new Map<ForwardedMcpServer, number>();

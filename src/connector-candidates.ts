@@ -1,0 +1,98 @@
+/**
+ * The names an integration's `replacesConnectors` can take: the claude.ai connectors and local MCP servers that Claude
+ * Code and Claude Desktop show on this computer, read from their own files and never changed.
+ *
+ * - claude.ai connectors: `claudeAiMcpEverConnected` in Claude Code's `.claude.json` (each one Claude Code has
+ *   connected, as "claude.ai <name>"). Undocumented and possibly incomplete, so these are hints: any name is accepted.
+ * - Claude Code's MCP servers: `mcpServers` in `.claude.json`, the user's and each project's.
+ * - Claude Desktop's: `mcpServers` in `claude_desktop_config.json`, and the installed extensions' display names.
+ */
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { APP_NAME, DISPLAY_NAME } from './meta.ts';
+
+export type CandidateSource = 'claude.ai' | 'Claude Code' | 'Claude Desktop';
+export interface Candidate {
+  name: string;
+  source: CandidateSource;
+}
+
+/** Bigger files are skipped: `.claude.json` holds every project's history and can grow. */
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_CANDIDATES = 200;
+const CLAUDE_AI_PREFIX = 'claude.ai ';
+
+const home = (env: NodeJS.ProcessEnv): string => env['HOME'] || env['USERPROFILE'] || homedir();
+/** Claude Code keeps `.claude.json` in `CLAUDE_CONFIG_DIR` when that is set, else in the home folder. */
+export const claudeJsonFile = (env: NodeJS.ProcessEnv = process.env): string => join(env['CLAUDE_CONFIG_DIR'] || home(env), '.claude.json');
+export function claudeDesktopDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'darwin') return join(home(env), 'Library', 'Application Support', 'Claude');
+  if (platform === 'win32') return join(env['APPDATA'] || join(home(env), 'AppData', 'Roaming'), 'Claude');
+  return join(env['XDG_CONFIG_HOME'] || join(home(env), '.config'), 'Claude');
+}
+
+async function readObject(file: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    if ((await stat(file)).size > MAX_FILE_BYTES) return undefined;
+    const value: unknown = JSON.parse(await readFile(file, 'utf8'));
+    return isObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const keys = (v: unknown): string[] => (isObject(v) ? Object.keys(v) : []);
+/** A name as `replacesConnectors` takes it: one line, 1–100 characters. */
+const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && !/[\u0000-\u001f\u007f]/.test(name);
+/** Pro-Tool-Call itself is never a candidate. */
+const isSelf = (name: string): boolean => [APP_NAME, DISPLAY_NAME].some((n) => n.toLowerCase() === name.toLowerCase()) || name.startsWith(`plugin:${APP_NAME}:`);
+
+/** The candidates, claude.ai connectors first, each name once per source. */
+export async function connectorCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<Candidate[]> {
+  const found: Candidate[] = [];
+  const add = (source: CandidateSource, names: Iterable<string>) => {
+    for (const raw of names) {
+      const name = raw.trim();
+      if (usable(name) && !isSelf(name) && !found.some((c) => c.source === source && c.name === name)) found.push({ name, source });
+    }
+  };
+  const code = await readObject(claudeJsonFile(env));
+  if (code) {
+    const connected = Array.isArray(code['claudeAiMcpEverConnected']) ? code['claudeAiMcpEverConnected'] : [];
+    add('claude.ai', connected.filter((n): n is string => typeof n === 'string').map((n) => (n.startsWith(CLAUDE_AI_PREFIX) ? n.slice(CLAUDE_AI_PREFIX.length) : n)));
+    add('Claude Code', keys(code['mcpServers']));
+    for (const project of Object.values(isObject(code['projects']) ? code['projects'] : {})) if (isObject(project)) add('Claude Code', keys(project['mcpServers']));
+  }
+  const desktop = claudeDesktopDir(env, platform);
+  add('Claude Desktop', keys((await readObject(join(desktop, 'claude_desktop_config.json')))?.['mcpServers']));
+  const extensions = await readdir(join(desktop, 'Claude Extensions'), { withFileTypes: true }).catch(() => []);
+  for (const entry of extensions.filter((e) => e.isDirectory()).slice(0, MAX_CANDIDATES)) {
+    const manifest = await readObject(join(desktop, 'Claude Extensions', entry.name, 'manifest.json'));
+    const name = manifest?.['display_name'] ?? manifest?.['name'];
+    if (typeof name === 'string' && manifest?.['name'] !== APP_NAME) add('Claude Desktop', [name]);
+  }
+  return found.slice(0, MAX_CANDIDATES);
+}
+
+/** `1. Grafana Cloud (claude.ai)` per line. */
+export const numberedCandidates = (candidates: readonly Candidate[]): string =>
+  candidates.map((c, i) => `${String(i + 1).padStart(3)}. ${c.name} (${c.source})`).join('\n');
+
+/**
+ * What the user typed when asked: names or candidate numbers, comma-separated (`11, Dropbox`); blanks dropped,
+ * each name once. A number outside the list is refused rather than taken as a name.
+ */
+export function pickConnectors(answer: string, candidates: readonly Candidate[]): string[] {
+  const names: string[] = [];
+  for (const part of answer.split(',').map((s) => s.trim()).filter(Boolean)) {
+    let name = part;
+    if (/^\d+$/.test(part)) {
+      const picked = candidates[Number(part) - 1];
+      if (!picked) throw new Error(`There is no candidate ${part}; give a number from 1 to ${candidates.length}, or a name`);
+      name = picked.name;
+    }
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}

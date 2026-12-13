@@ -18,15 +18,17 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
-import { claudeConnectorsCommand, connectorsMode } from './claude-connectors.ts';
+import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
+import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
 import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
 import { initProfiles } from './init.ts';
-import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions } from './profile-edit.ts';
+import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions, REPLACES_USAGE, replacesQuestion, replacesRequired, settleReplaces, setReplacedConnectors } from './profile-edit.ts';
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
+import { connectorsPrompt } from './connectors-prompt.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers, standby } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
@@ -147,19 +149,41 @@ async function addLocalServer(file: string, kind: 'agents' | 'instances', args: 
     throw new Error(kind === 'agents' ? 'Usage: integrations add <name> [options] -- <command> [args...]' : 'Usage: instances add <agent> (<name> | --environment <environment>) [options] [-- args...]');
   }
   if (!options.yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
-  await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), {
-    yes: options.yes ?? false,
-    show: (text) => log(text),
-    confirm: async (question) => {
-      const rl = createInterface({ input: process.stdin, output: process.stderr });
-      try {
-        return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim());
-      } finally {
-        rl.close();
-      }
-    },
-  });
+  // The mapping is made when the integration is added: asked for unless given (or --yes).
+  if (kind === 'agents') await settleReplaces(agent, options, askLine, await connectorCandidates());
+  await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), editDeps(options.yes));
 }
+
+/** `integrations replaces <name> [<connector>...]`. */
+async function setReplaces(file: string, args: string[]): Promise<void> {
+  const yes = args.includes('--yes') || args.includes('-y');
+  const none = args.includes('--none');
+  const [agent, ...given] = args.filter((a) => a !== '--yes' && a !== '-y' && a !== '--none');
+  if (!agent || agent.startsWith('-') || given.some((c) => c.startsWith('-')) || (none && given.length)) throw new Error(REPLACES_USAGE);
+  if (!yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
+  let connectors = given;
+  if (!given.length && !none) {
+    const candidates = await connectorCandidates();
+    if (yes) throw new Error(replacesRequired({ some: 'the names after the integration', none: '--none' }, candidates));
+    connectors = pickConnectors(await askLine(replacesQuestion(agent, candidates)), candidates);
+  }
+  await editProfileFile(file, (raw) => setReplacedConnectors(raw, agent, connectors), editDeps(yes));
+}
+
+async function askLine(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+const editDeps = (yes = false) => ({
+  yes,
+  show: (text: string) => log(text),
+  confirm: async (question: string) => /^y(es)?$/i.test((await askLine(`${question} [y/N] `)).trim()),
+});
 
 async function main(argv: string[]): Promise<void> {
   const [first] = argv;
@@ -195,6 +219,10 @@ async function main(argv: string[]): Promise<void> {
     await addLocalServer(config.profilesFile, first === 'instances' ? 'instances' : 'agents', argv.slice(2));
     return;
   }
+  if ((first === 'integrations' || first === 'agents') && argv[1] === 'replaces') {
+    await setReplaces(config.profilesFile, argv.slice(2));
+    return;
+  }
   const profiles = await loadProfiles(config.profilesFile);
   const loggingFromEnv = config.logPayloads;
   config = withProfileSettings(config, profiles);
@@ -214,7 +242,9 @@ async function main(argv: string[]): Promise<void> {
   switch (command) {
     case 'serve': {
       // Only the server is narrowed to this environment; the CLI commands see every agent.
-      const activation = (await connectorsMode()) === 'show' ? standby(profiles) : activate(profiles);
+      const environment = activate(profiles);
+      const standingBy = (await connectorsMode()) === 'show';
+      const activation = standingBy ? standby(profiles) : environment;
       for (const warning of activation.warnings) log(`Environment ${activation.environment}: ${warning}`);
       if (activation.disabled) log(`No integrations are loaded: ${activation.disabled}`);
       const dir = configDir();
@@ -224,7 +254,11 @@ async function main(argv: string[]): Promise<void> {
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
       const activationNote = describeActivation(activation, profiles);
       const served = activation.profiles;
-      const server = createServer(config, served, activationNote ? { activationNote } : {});
+      const server = createServer(config, served, {
+        ...(activationNote ? { activationNote } : {}),
+        // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
+        localPrompts: [connectorsPrompt(environment.profiles, process.env, standingBy)],
+      });
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
@@ -241,7 +275,8 @@ async function main(argv: string[]): Promise<void> {
       const local = describeLocalServers(profiles);
       const environments = describeEnvironments(profiles);
       const remote: Profiles = { ...profiles, integrations: new Map([...profiles.integrations].filter(([, p]) => !p.local)) };
-      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}`);
+      const replaced = describeReplaced(profiles.integrations.values());
+      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}\n${replaced}`);
       return;
     }
     case 'login': {

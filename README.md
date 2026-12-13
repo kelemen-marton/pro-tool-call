@@ -118,6 +118,20 @@ npx -y pro-tool-call claude-connectors status
 At the start of each session the plugin says which mode is in effect, and unless it is `hide`, Claude offers once to
 switch to it. If you decline, nothing changes. Sessions already open keep what they loaded.
 
+**Which connectors to switch.** You may want only some connectors relayed through Pro-Tool-Call and the rest used
+directly. Name the claude.ai connectors each integration takes over in its `replacesConnectors`, as they appear in
+Claude's **+** menu:
+
+```json
+"grafana": { "mcp": "https://mcp.grafana.com/mcp", "mcpMode": "plain", "replacesConnectors": ["Grafana Cloud"] }
+```
+
+Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the
+**+** menu, under the extension) with the same modes. A chat can't reach the account's switches, so the prompt saves the
+mode (and Claude Code's settings, where Claude Code is installed) and lists the connectors for you to switch in the **+**
+menu: off for `hide`, back on for `show`. On standby, Pro-Tool-Call's instructions list them too, and the new mode applies
+once Claude Desktop restarts.
+
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
 `pro-tool-call-<version>.mcpb` from the [latest release](https://github.com/kelemen-marton/pro-tool-call/releases/latest) and open it,
 or use **Settings → Extensions → Advanced settings → Install Extension…**. It runs the bundled server, so it needs no `npx`
@@ -616,7 +630,10 @@ When the same MCP server runs as several instances (stage and production, or one
 - **Facets:** `description` (up to 200 characters), `aliases` and `tags`, compared case-insensitively. `bridge_site` lists each site with its facets, and accepts an alias as well as a label. An alias may not repeat another site's label or alias.
 - **`defaultSite`** (a label or alias) takes calls that name no site, and the result says so. Without it, the user is asked.
 - **`auth`** per site overrides the integration's, for instances with their own client registration or API key. Each site has its own sign-in, stored as `<integration>@<label>.json`.
-- **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
+- **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions.
+  **`replacesConnectors`** (up to 20 names; `[]` for none) lists the claude.ai connectors the integration takes over,
+  set when the integration is added (see below). `pro-tool-call integrations` lists it for each integration, and those
+  where it isn't set yet. It is for the connectors prompt ([Registering with a client](#registering-with-a-client)) to name when switching modes. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
 - Named sites are for plain MCP mode; A2A agents list sites as hostnames, as before. `siteIdentity` needs hostname sites.
 
 #### Calling several sites at once
@@ -696,8 +713,23 @@ Put a flag and its value in one argument (`--root=${workspaceFolder}`), so nothi
 The same entries can be written from the command line. Each command shows the change, writes it only after you confirm (or with `--yes`), keeps the previous file as `<file>.bak`, and refuses a profile file you don't own. Everything after `--` is stored as given:
 
 ```bash
-pro-tool-call integrations add filesystem --description "Local files." -- npx -y @modelcontextprotocol/server-filesystem ~/Projects
+pro-tool-call integrations add filesystem --description "Local files." --no-replaces -- npx -y @modelcontextprotocol/server-filesystem ~/Projects
 ```
+
+`integrations add` also records which connectors the integration takes over (`replacesConnectors`): claude.ai
+connectors, or MCP servers configured in Claude Code or Claude Desktop. Give `--replaces <connector>` for each, or
+`--no-replaces`. Without either it asks on the terminal, listing the candidates numbered so you can answer `11, 3`; with
+`--yes` (as when Claude adds the integration for you) it stops until one is given, and names the candidates. For any
+integration, remote ones included (without names it asks; `--none` for none):
+
+```bash
+pro-tool-call integrations replaces grafana "Grafana Cloud"
+```
+
+`pro-tool-call claude-connectors list` shows the candidates. It reads them, without changing anything, from Claude
+Code's `~/.claude.json` (the claude.ai connectors Claude Code has connected, and its MCP servers, yours and each
+project's) and from Claude Desktop's `claude_desktop_config.json` and installed extensions. A claude.ai connector that
+Claude Code has never connected isn't listed: name it as Claude's **+** menu shows it.
 
 ```bash
 pro-tool-call instances add filesystem inbox -- ~/Downloads
@@ -897,7 +929,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 - **Profile `metadata` and `siteMetadata` are logged verbatim**, like the rest of the message. Never put secrets in them; header secrets belong in `auth.valueEnv`.
 - **Turn it off afterwards**, in the profile file too if you set it there. The log keeps your messages, which can contain confidential content, in a file the MCP client writes outside Pro-Tool-Call's private credentials folder.
 
-Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
+Commands: `ptc [serve]`, `integrations` (or `agents`), `claude-connectors hide|show|keep|status|list`, `integrations replaces <name> [<connector>...]`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, `logout` forgets all of the integration's sign-ins), `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version`.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 
