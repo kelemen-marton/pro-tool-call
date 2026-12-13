@@ -59,14 +59,17 @@ describe('runtime records', () => {
     await put('105.json', record(105, { installation: 'rogue' }));
     await put('106.json', '{ not json');
     await put('107.json', record(107, { client: 'flip‮ped', environment: 'x'.repeat(65) }));
+    await put('0.json', record(0)); // kill(0) reaches the process group: never a server
+    await put('1.json', record(1));
     await put('notes.txt', 'kept');
     await put('108.json.abcd.tmp', 'being written');
-    const alive = (pid: number) => [101, 103, 104, 105, 106, 107].includes(pid);
+    const alive = (pid: number) => [0, 1, 101, 103, 104, 105, 106, 107].includes(pid);
     const running = await runningServers(env, { alive, bootedAt: booted });
     assert.deepEqual(running.map((r) => r.pid), [101, 107]);
     assert.equal(running[1]!.client, undefined, 'an unsafe name is dropped');
     assert.equal(running[1]!.environment, undefined);
-    assert.deepEqual((await readdir(runDir(env))).sort(), ['101.json', '107.json', '108.json.abcd.tmp', 'notes.txt']);
+    // A record a live process wrote in a form this version doesn't read is left to it.
+    assert.deepEqual((await readdir(runDir(env))).sort(), ['101.json', '104.json', '105.json', '106.json', '107.json', '108.json.abcd.tmp', 'notes.txt']);
   });
 
   it('finds nothing without a run folder', async () => {

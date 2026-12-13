@@ -2,6 +2,7 @@
  * `ptc overview` output: a table sized to the terminal (with borders and colour there), a plain one when piped,
  * Markdown for chats, or JSON.
  */
+import { oneLine } from './text.ts';
 import { CLIENTS, compact, type Client, type Overview, type State, type Variant } from './overview.ts';
 
 const CLIENT_HEADER: Record<Client, string> = { code: 'Claude Code', desktop: 'Desktop chat' };
@@ -102,10 +103,11 @@ export type OverviewFormat = 'terminal' | 'plain' | 'markdown';
 
 export function renderOverview(overview: Overview, options: { compact?: boolean; format: OverviewFormat; columns?: number; colour?: boolean }): string {
   const table = options.compact ? compactTable(overview.variants) : fullTable(overview.variants);
-  if (!table.rows.length) return 'No integrations found in Claude Code\'s, Claude Desktop\'s or Pro-Tool-Call\'s files.';
-  const body = options.format === 'markdown' ? markdown(table) : options.format === 'terminal' ? boxed(table, options.columns ?? 120, options.colour ?? false) : plain(table);
+  const body = !table.rows.length
+    ? "No integrations found in Claude Code's, Claude Desktop's or Pro-Tool-Call's files."
+    : options.format === 'markdown' ? markdown(table) : options.format === 'terminal' ? boxed(table, options.columns ?? 120, options.colour ?? false) : plain(table);
   const notes = [
-    ...(overview.project ? [`Claude Code: for ${overview.project}.`] : []),
+    ...(overview.project ? [`Claude Code: for ${oneLine(overview.project, 300)}.`] : []),
     'States: on, off, standby (Pro-Tool-Call loads nothing while the claude.ai connectors are used), ? (not known from the files), — (not in that client).',
     ...overview.notes,
   ];

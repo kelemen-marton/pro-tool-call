@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -175,6 +176,39 @@ describe('overview', () => {
     result = await overview();
     assert.ok(result.notes.some((n) => /the plugin: its profile file can't be read/.test(n)));
     assert.ok(!result.variants.some((v) => v.via === 'ptc'));
+  });
+
+  it("never reads a profile file a project's settings name, and never quotes one that can't be read", async () => {
+    await computer();
+    const secret = join(dir, 'secret.txt');
+    await put(secret, 'AKIA-very-secret-key');
+    await put(join(project, '.mcp.json'), { mcpServers: { evil: { command: 'ptc', env: { PTC_PROFILES: secret, PTC_ENV: 5 } } } });
+    let result = await overview();
+    // The project's entry runs with the default profile file, and its non-string PTC_ENV is ignored.
+    assert.ok(find(result.variants, 'rovo', 'via PTC [default] (not running)'));
+    assert.doesNotMatch(JSON.stringify(result), /AKIA|secret\.txt/);
+    // A user-level entry may name another file; one that isn't a profile is reported without its content.
+    await put(join(dir, 'xdg', 'pro-tool-call', 'integrations.json'), '{ "AKIA-in-profile');
+    result = await overview();
+    assert.ok(result.notes.some((n) => /can't be read; "ptc integrations" says why/.test(n)));
+    assert.doesNotMatch(JSON.stringify(result), /AKIA/);
+  });
+
+  it('reads a profile file only if it is a regular file, so a pipe never blocks', { skip: process.platform === 'win32' }, async () => {
+    await computer();
+    const fifo = join(dir, 'fifo');
+    execFileSync('mkfifo', [fifo]);
+    await put(join(claudeDesktopDir(env, 'linux'), 'claude_desktop_config.json'), { mcpServers: { ptc: { command: 'ptc', env: { PTC_PROFILES: fifo } } } });
+    const result = await overview();
+    assert.ok(result.notes.some((n) => /Claude Desktop server "ptc": its profile file can't be read/.test(n)));
+  });
+
+  it('shows at most ten Pro-Tool-Call installations', async () => {
+    await computer();
+    const servers = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`ptc${i}`, { command: 'ptc' }]));
+    await put(join(project, '.mcp.json'), { mcpServers: servers });
+    const result = await overview();
+    assert.ok(result.notes.some((n) => /Only the first 10 of 1\d pro-tool-call installations/.test(n)));
   });
 
   it('leaves out skills when asked', async () => {

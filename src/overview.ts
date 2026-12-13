@@ -14,7 +14,7 @@ import { activate, type Activation } from './activation.ts';
 import { CONNECTORS_VARIABLE, connectorsMode, connectorsRecordFile, isOff, PLUGIN_ID } from './claude-connectors.ts';
 import { configDir, defaultProfilesFile, setting } from './config.ts';
 import { claudeDesktopDir, claudeJsonFile, home, isObject, isSelf, keys, readObject } from './connector-candidates.ts';
-import { APP_NAME } from './meta.ts';
+import { APP_NAME, CLI_NAME } from './meta.ts';
 import { loadProfiles, type Integration, type Profiles } from './profiles.ts';
 import { cleanName, runningServers, type Installation, type RunRecord } from './runtime.ts';
 import { oneLine } from './text.ts';
@@ -90,6 +90,22 @@ interface PtcInstallation {
   env: Json;
 }
 
+const MAX_INSTALLATIONS = 10;
+const ENV_KEYS = ['ENV', 'ENABLED', 'PROFILES'].flatMap((k) => [`PTC_${k}`, `A2A_BRIDGE_${k}`]);
+
+/**
+ * The Pro-Tool-Call settings an installation's configuration sets: strings only. A profile file is taken only from the
+ * user's own settings, never from a project's (a cloned repository's `.mcp.json` could name any file).
+ */
+function ptcEnv(raw: unknown, userLevel: boolean): Json {
+  const out: Json = {};
+  for (const key of ENV_KEYS) {
+    const value = obj(raw)[key];
+    if (typeof value === 'string' && (userLevel || !key.endsWith('PROFILES'))) out[key] = value;
+  }
+  return out;
+}
+
 const clientOf = (name: string | undefined): Client | undefined =>
   name === undefined ? undefined : /claude-code/i.test(name) ? 'code' : /claude/i.test(name) ? 'desktop' : undefined;
 
@@ -144,23 +160,23 @@ export async function collectOverview(
   // Claude Code's own servers: the user's, the project's, and the project's .mcp.json.
   const projectEntry = src.project ? obj(obj(src.code?.['projects'])[src.project]) : {};
   const disabled = new Set(strings(projectEntry['disabledMcpServers']));
-  const codeServers = (servers: unknown, connection: string, state: (name: string) => State, where: string): void => {
+  const codeServers = (servers: unknown, connection: string, state: (name: string) => State, where: string, userLevel: boolean): void => {
     for (const [raw, entry] of Object.entries(obj(servers))) {
       const name = cleanName(raw);
       if (!name || !isObject(entry)) continue;
       const s = disabled.has(raw) ? 'off' : state(raw);
-      if (runsPtc(entry)) installations.push({ installation: 'plain', client: 'code', where: `${where} "${name}"`, state: s, env: obj(entry['env']) });
+      if (runsPtc(entry)) installations.push({ installation: 'plain', client: 'code', where: `${where} "${name}"`, state: s, env: ptcEnv(entry['env'], userLevel) });
       else add({ name, type: 'MCP server', location: locationOf(entry), connection, via: 'direct', state: { ...none, code: s } });
     }
   };
-  codeServers(src.code?.['mcpServers'], 'direct: Claude Code', () => 'on', 'Claude Code server');
+  codeServers(src.code?.['mcpServers'], 'direct: Claude Code', () => 'on', 'Claude Code server', true);
   if (src.project) {
-    codeServers(projectEntry['mcpServers'], 'direct: project', () => 'on', 'project server');
+    codeServers(projectEntry['mcpServers'], 'direct: project', () => 'on', 'project server', false);
     const enabledJson = new Set(strings(projectEntry['enabledMcpjsonServers']));
     const disabledJson = new Set(strings(projectEntry['disabledMcpjsonServers']));
     const all = projectEntry['enableAllProjectMcpServers'] === true || src.settings['enableAllProjectMcpServers'] === true;
     const mcpJson = await readObject(join(src.project, '.mcp.json'));
-    codeServers(mcpJson?.['mcpServers'], 'direct: .mcp.json', (n) => (disabledJson.has(n) ? 'off' : enabledJson.has(n) || all ? 'on' : '?'), '.mcp.json server');
+    codeServers(mcpJson?.['mcpServers'], 'direct: .mcp.json', (n) => (disabledJson.has(n) ? 'off' : enabledJson.has(n) || all ? 'on' : '?'), '.mcp.json server', false);
   }
 
   // Plugins: their MCP servers and skills, on while the plugin is enabled.
@@ -175,7 +191,7 @@ export async function collectOverview(
         client: 'code',
         where: 'the plugin',
         state,
-        env: { PTC_ENV: options['environment'], PTC_PROFILES: options['profiles'] },
+        env: ptcEnv({ PTC_ENV: options['environment'], PTC_PROFILES: options['profiles'] }, true),
       });
       continue;
     }
@@ -217,7 +233,7 @@ export async function collectOverview(
   for (const [raw, entry] of Object.entries(obj((await readObject(join(src.desktop, 'claude_desktop_config.json')))?.['mcpServers']))) {
     const name = cleanName(raw);
     if (!name || !isObject(entry)) continue;
-    if (runsPtc(entry)) installations.push({ installation: 'plain', client: 'desktop', where: `Claude Desktop server "${name}"`, state: 'on', env: obj(entry['env']) });
+    if (runsPtc(entry)) installations.push({ installation: 'plain', client: 'desktop', where: `Claude Desktop server "${name}"`, state: 'on', env: ptcEnv(entry['env'], true) });
     else add({ name, type: 'MCP server', location: locationOf(entry), connection: 'direct: Desktop', via: 'direct', state: { ...none, desktop: 'on' } });
   }
   for (const id of await dirs(join(src.desktop, 'Claude Extensions'))) {
@@ -227,7 +243,7 @@ export async function collectOverview(
     const state: State = settings?.['isEnabled'] === true ? 'on' : settings?.['isEnabled'] === false ? 'off' : '?';
     if (manifest['name'] === APP_NAME) {
       const config = obj(settings?.['userConfig']);
-      installations.push({ installation: 'extension', client: 'desktop', where: 'the Desktop extension', state, env: { PTC_ENV: config['environment'], PTC_PROFILES: config['profiles'] } });
+      installations.push({ installation: 'extension', client: 'desktop', where: 'the Desktop extension', state, env: ptcEnv({ PTC_ENV: config['environment'], PTC_PROFILES: config['profiles'] }, true) });
       continue;
     }
     const name = cleanName(manifest['display_name']) ?? cleanName(manifest['name']);
@@ -239,7 +255,8 @@ export async function collectOverview(
   const unused = [...records];
   const shellEnv = setting(env, 'ENV');
   const codeEnv = obj(src.settings['env']);
-  for (const inst of installations) {
+  if (installations.length > MAX_INSTALLATIONS) notes.push(`Only the first ${MAX_INSTALLATIONS} of ${installations.length} ${APP_NAME} installations are shown.`);
+  for (const inst of installations.slice(0, MAX_INSTALLATIONS)) {
     const recordAt = unused.findIndex((r) => r.installation === inst.installation && (clientOf(r.client) ?? inst.client) === inst.client);
     const record = recordAt >= 0 ? unused.splice(recordAt, 1)[0] : undefined;
     const fromConfig = setting(inst.env as NodeJS.ProcessEnv, 'ENV').value;
@@ -253,8 +270,9 @@ export async function collectOverview(
     try {
       if (!loaded.has(file)) loaded.set(file, loadProfiles(file));
       profiles = await loaded.get(file)!;
-    } catch (err) {
-      notes.push(`${inst.where}: its profile file can't be read (${oneLine(err instanceof Error ? err.message : String(err), 200)}).`);
+    } catch {
+      // Not the error's text: it can quote the file, which a project's settings may have chosen.
+      notes.push(`${inst.where}: its profile file can't be read; "${CLI_NAME} integrations" says why.`);
       continue;
     }
     const environment = record ? record.environment : (fromConfig ?? inherited);

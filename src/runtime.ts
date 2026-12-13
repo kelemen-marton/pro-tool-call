@@ -129,6 +129,11 @@ export async function runningServers(
     const match = RECORD_FILE.exec(name);
     if (!match || records.length >= MAX_RECORDS) continue;
     const pid = Number(match[1]);
+    // 0 and 1 are never a server: kill(0) reaches the process group, and init always looks alive.
+    if (pid <= 1) {
+      await rm(join(dir, name), { force: true }).catch(() => undefined);
+      continue;
+    }
     const file = join(dir, name);
     let record: RunRecord | undefined;
     try {
@@ -137,8 +142,10 @@ export async function runningServers(
     } catch {
       record = undefined;
     }
-    if (record && record.startedAt >= bootedAt && isAlive(pid)) records.push(record);
-    else await rm(file, { force: true }).catch(() => undefined);
+    const stale = !isAlive(pid) || (record !== undefined && record.startedAt < bootedAt);
+    if (record && !stale) records.push(record);
+    // An unreadable record of a live process (another version's, say) is left to it.
+    else if (stale) await rm(file, { force: true }).catch(() => undefined);
   }
   return records.sort((a, b) => a.startedAt - b.startedAt);
 }

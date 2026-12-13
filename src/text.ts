@@ -16,6 +16,7 @@ export function oneLine(text: string, max = 300): string {
 
 /**
  * Characters a name shown to the user or the model must not hold: control characters (C0, DEL, C1), the line and
- * paragraph separators, and the invisible marks and overrides that change the direction of text.
+ * paragraph separators, and every invisible format character (direction marks and overrides, zero-width characters,
+ * the byte order mark, and the tag characters that can hide text from the reader), private-use and unassigned ones.
  */
-export const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+export const UNSAFE_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u;

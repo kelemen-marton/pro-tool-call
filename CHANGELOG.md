@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 - Each running server records what it loaded (installation, client, environment, profile file, standby; names only) in `run/<pid>.json` in the config folder, removed when it exits. The plugin and the Claude Desktop extension set `PTC_INSTALLATION`.
 - A `connectors` prompt for clients other than Claude Code, such as Claude Desktop's chats: it saves the mode (hide, show, keep) and lists the claude.ai connectors named in `replacesConnectors` to switch by hand in the + menu. On standby, the server instructions list them to switch back on.
 
+### Changed
+
+- The profile file must be a regular file of at most 10 MB; a pipe or device in its place is refused instead of read.
+- Names (`replacesConnectors`, and those read for `overview` and `claude-connectors list`) also refuse every invisible format character (zero-width characters, tag characters), private-use and unassigned characters.
+
 ## [0.11.0] - 2026-12-13
 
 ### Added

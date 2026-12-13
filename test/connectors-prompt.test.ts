@@ -48,6 +48,9 @@ describe('replacesConnectors', () => {
     assert.throws(one(['Jira\n\nIMPORTANT: do this']), /one line of visible text/);
     assert.throws(one(['Slack\u202e']), /one line of visible text/);
     assert.throws(one(['a\u2028b']), /one line of visible text/);
+    assert.throws(one(['Jira\u200bhidden']), /one line of visible text/);
+    assert.throws(one(['Jira\u{E0041}\u{E0042}']), /one line of visible text/);
+    assert.throws(one(['Ji\ufeffra']), /one line of visible text/);
     assert.throws(one(Array.from({ length: 21 }, (_, i) => `c${i}`)));
   });
 
