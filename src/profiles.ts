@@ -7,6 +7,7 @@
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { dirname } from 'node:path';
+import { UNSAFE_NAME_CHARS } from './text.ts';
 import { z } from 'zod';
 import { assertSecureUrl } from './http.ts';
 import { A2A_METHODS, TOOL_NAME, toolNames, type ToolMap } from './mcp-tools.ts';
@@ -436,7 +437,10 @@ const ProfileSchema = z
      * The claude.ai connectors (by the name shown in Claude's + menu) whose work this integration takes over: listed
      * to switch off by hand while Pro-Tool-Call is active, and back on when it stands by.
      */
-    replacesConnectors: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+    replacesConnectors: z
+      .array(z.string().trim().min(1).max(100).refine((n) => !UNSAFE_NAME_CHARS.test(n), 'a connector name is one line of visible text'))
+      .max(20)
+      .optional(),
     /** A local server's named setups, which environments select as `<agent>:<instance>`. */
     instances: z.record(z.string(), InstanceSchema).optional(),
   })

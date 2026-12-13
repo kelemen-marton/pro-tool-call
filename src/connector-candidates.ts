@@ -11,6 +11,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { APP_NAME, DISPLAY_NAME } from './meta.ts';
+import { UNSAFE_NAME_CHARS } from './text.ts';
 
 export type CandidateSource = 'claude.ai' | 'Claude Code' | 'Claude Desktop';
 export interface Candidate {
@@ -34,7 +35,9 @@ export function claudeDesktopDir(env: NodeJS.ProcessEnv = process.env, platform:
 
 async function readObject(file: string): Promise<Record<string, unknown> | undefined> {
   try {
-    if ((await stat(file)).size > MAX_FILE_BYTES) return undefined;
+    // Only regular files: a pipe or a device (as a symlink can make one) would never end.
+    const info = await stat(file);
+    if (!info.isFile() || info.size > MAX_FILE_BYTES) return undefined;
     const value: unknown = JSON.parse(await readFile(file, 'utf8'));
     return isObject(value) ? value : undefined;
   } catch {
@@ -44,17 +47,23 @@ async function readObject(file: string): Promise<Record<string, unknown> | undef
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const keys = (v: unknown): string[] => (isObject(v) ? Object.keys(v) : []);
 /** A name as `replacesConnectors` takes it: one line, 1–100 characters. */
-const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && !/[\u0000-\u001f\u007f]/.test(name);
+const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && !UNSAFE_NAME_CHARS.test(name);
 /** Pro-Tool-Call itself is never a candidate. */
 const isSelf = (name: string): boolean => [APP_NAME, DISPLAY_NAME].some((n) => n.toLowerCase() === name.toLowerCase()) || name.startsWith(`plugin:${APP_NAME}:`);
 
 /** The candidates, claude.ai connectors first, each name once per source. */
 export async function connectorCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<Candidate[]> {
   const found: Candidate[] = [];
+  const seen = new Set<string>();
   const add = (source: CandidateSource, names: Iterable<string>) => {
     for (const raw of names) {
+      if (found.length >= MAX_CANDIDATES) return;
       const name = raw.trim();
-      if (usable(name) && !isSelf(name) && !found.some((c) => c.source === source && c.name === name)) found.push({ name, source });
+      const key = `${source}\0${name}`;
+      if (usable(name) && !isSelf(name) && !seen.has(key)) {
+        seen.add(key);
+        found.push({ name, source });
+      }
     }
   };
   const code = await readObject(claudeJsonFile(env));
@@ -67,12 +76,17 @@ export async function connectorCandidates(env: NodeJS.ProcessEnv = process.env, 
   const desktop = claudeDesktopDir(env, platform);
   add('Claude Desktop', keys((await readObject(join(desktop, 'claude_desktop_config.json')))?.['mcpServers']));
   const extensions = await readdir(join(desktop, 'Claude Extensions'), { withFileTypes: true }).catch(() => []);
-  for (const entry of extensions.filter((e) => e.isDirectory()).slice(0, MAX_CANDIDATES)) {
-    const manifest = await readObject(join(desktop, 'Claude Extensions', entry.name, 'manifest.json'));
+  const manifests = await Promise.all(
+    extensions
+      .filter((e) => e.isDirectory())
+      .slice(0, MAX_CANDIDATES)
+      .map((e) => readObject(join(desktop, 'Claude Extensions', e.name, 'manifest.json'))),
+  );
+  for (const manifest of manifests) {
     const name = manifest?.['display_name'] ?? manifest?.['name'];
     if (typeof name === 'string' && manifest?.['name'] !== APP_NAME) add('Claude Desktop', [name]);
   }
-  return found.slice(0, MAX_CANDIDATES);
+  return found;
 }
 
 /** `1. Grafana Cloud (claude.ai)` per line. */

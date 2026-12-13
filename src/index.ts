@@ -150,7 +150,7 @@ async function addLocalServer(file: string, kind: 'agents' | 'instances', args: 
   }
   if (!options.yes && !process.stdin.isTTY) throw new Error('Pass --yes to change the profile file without a terminal to confirm on');
   // The mapping is made when the integration is added: asked for unless given (or --yes).
-  if (kind === 'agents') await settleReplaces(agent, options, askLine, await connectorCandidates());
+  if (kind === 'agents') await settleReplaces(agent, options, askLine, connectorCandidates);
   await editProfileFile(file, (raw) => (kind === 'agents' ? addLocalIntegration(raw, agent, options) : addInstance(raw, agent, name, options)), editDeps(options.yes));
 }
 

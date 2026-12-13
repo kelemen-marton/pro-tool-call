@@ -13,3 +13,9 @@ export function oneLine(text: string, max = 300): string {
   const line = cleanText(text).replace(/[\r\n\t]+/g, ' ');
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
+
+/**
+ * Characters a name shown to the user or the model must not hold: control characters (C0, DEL, C1), the line and
+ * paragraph separators, and the invisible marks and overrides that change the direction of text.
+ */
+export const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
