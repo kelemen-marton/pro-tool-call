@@ -11,10 +11,12 @@
  *   <command> login [integration] [--site <host>]  sign in to an OAuth integration ahead of time
  *   <command> logout [integration] [--site <host>] forget an integration's stored credentials (all its sites without --site)
  *   <command> sites add|remove <agent> <label> ...  add or remove a named site of a plain MCP agent
+ *   <command> overview [--compact] ...       every integration Claude can use here, and how each is reached
  *   <command> help | --help | -h             show the help page
  *   <command> --version | -v                 print the version
  */
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
@@ -29,6 +31,9 @@ import { addInstance, addLocalIntegration, editProfileFile, parseLocalOptions, R
 import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
 import { connectorsPrompt } from './connectors-prompt.ts';
+import { collectOverview } from './overview.ts';
+import { overviewJson, renderOverview } from './overview-render.ts';
+import { installationOf, recordRun } from './runtime.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers, standby } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
@@ -179,6 +184,32 @@ async function askLine(question: string): Promise<string> {
   }
 }
 
+export const OVERVIEW_USAGE = 'Usage: overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]';
+
+/** `overview`: every integration Claude Code and Claude Desktop can use here, and how each is reached (stdout). */
+async function overviewCommand(args: string[]): Promise<string> {
+  const flags = { compact: false, json: false, markdown: false, skills: true, project: process.cwd() };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--compact') flags.compact = true;
+    else if (arg === '--json') flags.json = true;
+    else if (arg === '--markdown') flags.markdown = true;
+    else if (arg === '--no-skills') flags.skills = false;
+    else if (arg === '--project' && args[i + 1]) flags.project = resolve(args[++i]!);
+    else throw new Error(OVERVIEW_USAGE);
+  }
+  if (flags.json && flags.markdown) throw new Error(OVERVIEW_USAGE);
+  const overview = await collectOverview({ project: flags.project, skills: flags.skills });
+  if (flags.json) return overviewJson(overview);
+  const tty = process.stdout.isTTY === true;
+  return renderOverview(overview, {
+    compact: flags.compact,
+    format: flags.markdown ? 'markdown' : tty ? 'terminal' : 'plain',
+    columns: process.stdout.columns ?? 120,
+    colour: tty && !process.env['NO_COLOR'],
+  });
+}
+
 const editDeps = (yes = false) => ({
   yes,
   show: (text: string) => log(text),
@@ -212,6 +243,11 @@ async function main(argv: string[]): Promise<void> {
   // Claude Code's settings, not the profiles: works with a broken profile file too.
   if (first === 'claude-connectors') {
     log(await claudeConnectorsCommand(argv.slice(1)));
+    return;
+  }
+  // Reads every installation's profile file itself, so a broken one doesn't stop it.
+  if (first === 'overview') {
+    process.stdout.write(`${await overviewCommand(argv.slice(1))}\n`);
     return;
   }
   // Before the profiles are read: these change the file they come from.
@@ -257,8 +293,29 @@ async function main(argv: string[]): Promise<void> {
       const server = createServer(config, served, {
         ...(activationNote ? { activationNote } : {}),
         // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
-        localPrompts: [connectorsPrompt(environment.profiles, process.env, standingBy)],
+        localPrompts: [
+          connectorsPrompt(environment.profiles, process.env, standingBy, async () =>
+            renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' }),
+          ),
+        ],
       });
+      // For `overview`: what this server loaded, until it exits; the client's name once it has connected.
+      const recordClient = await recordRun(
+        {
+          installation: installationOf(),
+          profilesFile: config.profilesFile,
+          standby: standingBy,
+          ...(environment.environment ? { environment: environment.environment } : {}),
+          ...(environment.disabled ? { disabled: environment.disabled } : {}),
+        },
+        process.env,
+        (message) => log(`Note: ${message}`),
+      );
+      const initialized = server.server.oninitialized;
+      server.server.oninitialized = () => {
+        initialized?.();
+        recordClient(server.server.getClientVersion()?.name);
+      };
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.

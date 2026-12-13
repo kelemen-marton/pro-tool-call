@@ -115,7 +115,9 @@ describe('Claude Desktop extension (mcpb/manifest.json)', () => {
     const manifest = await readJson('mcpb/manifest.json');
     const server = await readJson('server.json');
     const documented = new Set(server.packages[0].environmentVariables.map((v: { name: string }) => v.name));
-    const env: Record<string, string> = manifest.server.mcp_config.env;
+    // PTC_INSTALLATION is fixed: it tells overview which installation a running server is.
+    const { PTC_INSTALLATION: installation, ...env }: Record<string, string> = manifest.server.mcp_config.env;
+    assert.equal(installation, 'extension');
     const option = (placeholder: string) => /^\$\{user_config\.([\w-]+)\}$/.exec(placeholder)?.[1];
     assert.deepEqual(Object.values(env).map(option).sort(), Object.keys(manifest.user_config).sort(), 'each option once, nothing else');
     for (const [variable, placeholder] of Object.entries(env)) {
@@ -178,7 +180,10 @@ describe('plugin marketplace (.claude-plugin/marketplace.json, plugin/)', () => 
   it('offers the same settings as the Claude Desktop extension', async () => {
     const plugin = await readJson('plugin/.claude-plugin/plugin.json');
     const manifest = await readJson('mcpb/manifest.json');
-    assert.deepEqual(plugin.mcpServers[APP_NAME].env, manifest.server.mcp_config.env);
+    const { PTC_INSTALLATION: pluginInstallation, ...pluginEnv } = plugin.mcpServers[APP_NAME].env;
+    const { PTC_INSTALLATION: extensionInstallation, ...extensionEnv } = manifest.server.mcp_config.env;
+    assert.deepEqual(pluginEnv, extensionEnv);
+    assert.deepEqual([pluginInstallation, extensionInstallation], ['plugin', 'extension']);
     assert.deepEqual(plugin.userConfig, manifest.user_config);
   });
 
