@@ -166,6 +166,21 @@ describe('overview', () => {
     assert.deepEqual(find(variants, 'Slack', 'direct: claude.ai')!.state, { code: 'off', desktop: 'off' });
   });
 
+  it('says when a running server will start differently, after the mode changed', async () => {
+    await computer();
+    const record: RunRecord = { pid: 1, installation: 'plugin', client: 'claude-code', environment: 'irt', profilesFile, standby: false, startedAt: 1 };
+    await put(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), { mode: 'show' });
+    let { variants } = await overview({ records: [record] });
+    const running = find(variants, 'jira-irt', /plugin/)!;
+    assert.equal(running.connection, 'via PTC [irt] plugin (standby in new sessions)');
+    assert.equal(running.state.code, 'on', 'it still has its integrations');
+    await put(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), { mode: 'hide' });
+    ({ variants } = await overview({ records: [{ ...record, standby: true }] }));
+    assert.equal(find(variants, 'jira-irt', /plugin/)!.connection, 'via PTC [irt] plugin (loads again in new sessions)');
+    ({ variants } = await overview({ records: [record] }));
+    assert.equal(find(variants, 'jira-irt', /plugin/)!.connection, 'via PTC [irt] plugin');
+  });
+
   it('reports an installation whose environment comes from the shell, or whose profile file is broken', async () => {
     await computer({ pluginConfigs: {} });
     env['PTC_ENV'] = 'irt';

@@ -282,13 +282,15 @@ export async function collectOverview(
       ...(enabled ? { PTC_ENABLED: enabled } : {}),
     });
     const standby = record ? record.standby : mode === 'show';
+    // A running server keeps what it loaded; the saved mode says what the next start does.
+    const next = record && record.standby !== (mode === 'show') ? (mode === 'show' ? ' (standby in new sessions)' : ' (loads again in new sessions)') : '';
     if (activation.disabled) notes.push(`${inst.where}: loads nothing (${oneLine(activation.disabled, 200)}).`);
     const label = [
       `via PTC [${activation.environment ?? 'all'}`,
       file !== defaultProfilesFile(configDir(env)) ? ` @ ${cleanName(basename(file)) ?? 'profile'}` : '',
       ']',
       inst.installation === 'plain' ? '' : ` ${inst.installation}`,
-      record ? '' : ' (not running)',
+      record ? next : ' (not running)',
     ].join('');
     const state: State = inst.state !== 'on' ? inst.state : standby ? 'standby' : 'on';
     for (const p of activation.profiles.integrations.values()) {
