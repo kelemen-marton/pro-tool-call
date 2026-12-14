@@ -81,7 +81,7 @@ describe('local servers: restarts', () => {
     assert.deepEqual(delays, [1_000, 2_000, 4_000, 8_000]);
     assert.equal(policy.givenUp, undefined);
     policy.failed('it exited (code 9)');
-    assert.match(policy.givenUp!, /failed 5 times within 10 minutes and stays stopped until Pro-Tool-Call restarts; the last failure: it exited \(code 9\)/);
+    assert.match(policy.givenUp!, /failed 5 times within 10 minutes and stays stopped until Pro-Tool-Call restarts or its profile file changes; the last failure: it exited \(code 9\)/);
   });
 
   it('caps the wait at a minute and forgets failures older than 10 minutes', () => {

@@ -290,7 +290,7 @@ export function describeReplaced(integrations: Iterable<Integration>): string {
   const lines = ['claude.ai connectors each integration takes over (replacesConnectors):'];
   for (const p of integrations) {
     const r = p.replacesConnectors;
-    lines.push(`  ${p.name}: ${r === undefined ? `not set; "${CLI_NAME} integrations replaces ${p.name} <connector>..." sets it (no names for none)` : r.length ? r.join(', ') : 'none'}`);
+    lines.push(`  ${p.name}: ${r === undefined ? `not set; "${CLI_NAME} integrations replaces ${p.name} <connector>..." sets it (--none for none)` : r.length ? r.join(', ') : 'none'}`);
   }
   return lines.join('\n');
 }
