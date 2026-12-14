@@ -53,6 +53,7 @@ import { APP_NAME, DISPLAY_NAME, VERSION } from './meta.ts';
 import type { ToolMap } from './mcp-tools.ts';
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
 import { oneLine } from './text.ts';
+import { linkSignals } from './abort.ts';
 import { currentTrace, traceparent } from './trace.ts';
 
 /**
@@ -395,11 +396,12 @@ export class PlainMcpClient {
       };
       call.touch();
       this.#calls.push(call);
+      const linked = linkSignals(signal, idle.signal);
       try {
         const result = await client.callTool({ name, arguments: args }, CallToolResultSchema, {
           // Bounded by the idle timer above instead.
           timeout: 2 ** 31 - 1,
-          signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+          signal: linked.signal,
           onprogress: (p) => {
             call.touch();
             onprogress?.(p);
@@ -407,6 +409,7 @@ export class PlainMcpClient {
         });
         return result as CallToolResult;
       } finally {
+        linked.dispose();
         clearTimeout(timer);
         this.#calls.splice(this.#calls.indexOf(call), 1);
       }

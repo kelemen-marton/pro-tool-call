@@ -45,6 +45,7 @@ import { APP_NAME, DISPLAY_NAME, VERSION } from './meta.ts';
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
 import { sseData } from './sse.ts';
 import { oneLine } from './text.ts';
+import { linkSignals } from './abort.ts';
 import { currentTrace, traceparent } from './trace.ts';
 
 // ---------------------------------------------------------------- Tool names
@@ -549,7 +550,15 @@ export class McpToolsClient implements AgentClient {
   async #exchange(session: Session, method: string, params: Json, { idempotent, timeoutMs, signal: shared }: RequestOptions): Promise<{ result: unknown; sessionId?: string }> {
     const id = this.#nextId++;
     const own = AbortSignal.timeout(Math.min(this.#timeoutMs, timeoutMs ?? Infinity));
-    const signal = shared ? AbortSignal.any([shared, own]) : own;
+    const linked = linkSignals(shared, own);
+    try {
+      return await this.#exchangeWith(session, id, method, params, linked.signal, idempotent);
+    } finally {
+      linked.dispose();
+    }
+  }
+
+  async #exchangeWith(session: Session, id: number, method: string, params: Json, signal: AbortSignal, idempotent: boolean): Promise<{ result: unknown; sessionId?: string }> {
     const res = await this.#post(session, { jsonrpc: '2.0', id, method, params }, signal, idempotent, method);
     const sessionId = res.headers.get('mcp-session-id') ?? undefined;
     if (res.status === 404 && session.id) {

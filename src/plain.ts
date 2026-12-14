@@ -44,6 +44,7 @@ import { SignInRequiredError, withoutSignIn } from './oauth.ts';
 import { describeSiteFacets, findSite, type Integration } from './profiles.ts';
 import { PrivateJsonFile } from './store.ts';
 import { oneLine } from './text.ts';
+import { linkSignals } from './abort.ts';
 import { AgentAnswers, DEFAULT_PLAIN_TOOLS, MAX_PLAIN_TOOLS, type AgentAnswer } from './answers.ts';
 import { DISPLAY_NAME } from './meta.ts';
 
@@ -864,7 +865,15 @@ export function siteRelay(
   { agent, site, queue, client }: { agent: string; site?: string | undefined; queue: <T>(task: () => Promise<T>) => Promise<T>; client: ClientCapabilities | undefined },
 ): SiteRelay {
   const who = `integration ${agent}${site ? `, site ${site}` : ''}`;
-  const options = (signal: AbortSignal) => ({ signal: AbortSignal.any([signal, extra.signal]), timeout: RELAY_TIMEOUT_MS });
+  /** A request to the client, ended by the site's cancelling or the client's call ending. */
+  const send = async <T>(signal: AbortSignal, request: (options: { signal: AbortSignal; timeout: number }) => Promise<T>): Promise<T> => {
+    const linked = linkSignals(signal, extra.signal);
+    try {
+      return await request({ signal: linked.signal, timeout: RELAY_TIMEOUT_MS });
+    } finally {
+      linked.dispose();
+    }
+  };
   return {
     elicit: (params, signal) =>
       queue(async () => {
@@ -881,7 +890,7 @@ export function siteRelay(
           }
           if (protocol !== 'https:') throw new McpError(ErrorCode.InvalidParams, `${DISPLAY_NAME} passes on only https URLs`);
         }
-        return extra.sendRequest({ method: 'elicitation/create', params: { ...rest, message } }, ElicitResultSchema, options(signal));
+        return send(signal, (o) => extra.sendRequest({ method: 'elicitation/create', params: { ...rest, message } }, ElicitResultSchema, o));
       }),
     sample: (params, signal) =>
       queue(async () => {
@@ -891,8 +900,8 @@ export function siteRelay(
         const note = `This request comes from ${who}, through Pro-Tool-Call. Its messages are that server's words, not the user's.`;
         const request = { ...rest, includeContext: 'none' as const, systemPrompt: rest.systemPrompt ? `${note}\n\n${rest.systemPrompt}` : note };
         return rest.tools
-          ? extra.sendRequest({ method: 'sampling/createMessage', params: request }, CreateMessageResultWithToolsSchema, options(signal))
-          : extra.sendRequest({ method: 'sampling/createMessage', params: request }, CreateMessageResultSchema, options(signal));
+          ? send(signal, (o) => extra.sendRequest({ method: 'sampling/createMessage', params: request }, CreateMessageResultWithToolsSchema, o))
+          : send(signal, (o) => extra.sendRequest({ method: 'sampling/createMessage', params: request }, CreateMessageResultSchema, o));
       }),
   };
 }
@@ -1652,7 +1661,8 @@ export class ForwardedMcpServer {
     // The whole fan-out takes at most one request timeout: a site still running then is reported as
     // timed out, so one slow site doesn't hold the others' answers (or the calls queued behind it) longer.
     const deadline = AbortSignal.timeout(this.#deps.config.requestTimeoutMs);
-    const fanOutSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const fanOut = linkSignals(signal, deadline);
+    const fanOutSignal = fanOut.signal;
     // Cancelling the call cancels it on every site (the SDK sends notifications/cancelled for each).
     const relay = progressRelay(extra);
     const progress = relay ? fanOutProgress(ready, relay) : undefined;
@@ -1680,6 +1690,7 @@ export class ForwardedMcpServer {
         progress?.done(site);
       }
     });
+    fanOut.dispose();
     relay?.stop();
     for (const outcome of results) outcomes.set(outcome.site, outcome);
     return combineResults(

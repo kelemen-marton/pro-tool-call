@@ -5,9 +5,9 @@
  * touched. A disabled tool can't be called (the SDK refuses it), a call already running finishes, and tools
  * registered while standing by (a site's list arriving) start disabled, to appear with the others.
  */
-import { unwatchFile, watchFile } from 'node:fs';
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { connectorsMode, connectorsRecordFile, type ConnectorsMode } from './claude-connectors.ts';
+import { watchForChanges, type WatchOptions } from './watch.ts';
 
 export class Standby {
   #on: boolean;
@@ -90,22 +90,17 @@ export function hiddenWhile<K, V>(map: ReadonlyMap<K, V>, hidden: () => boolean)
 }
 
 /**
- * Calls `onMode` when the saved connector mode changes (`claude-connectors`, the plugin command, the prompt).
- * Polls the file's status, which also sees it replaced (it is written to a temporary file and renamed).
- * Returns a function that stops watching.
+ * Calls `onMode` when the saved connector mode changes (`claude-connectors`, the plugin command, the prompt), also
+ * when its file is replaced (it is written to a temporary file and renamed). Returns a function that stops watching.
  */
-export function watchConnectorsMode(
-  onMode: (mode: ConnectorsMode | undefined) => void,
-  env: NodeJS.ProcessEnv = process.env,
-  intervalMs = 1_000,
-): () => void {
-  const file = connectorsRecordFile(env);
+export function watchConnectorsMode(onMode: (mode: ConnectorsMode | undefined) => void, env: NodeJS.ProcessEnv = process.env, options: WatchOptions = {}): () => void {
   let reading = Promise.resolve();
-  const listener = (): void => {
-    // In order: a later change is read after an earlier one.
-    reading = reading.then(() => connectorsMode(env).then(onMode, () => undefined));
-  };
-  const watcher = watchFile(file, { interval: intervalMs, persistent: false }, listener);
-  watcher.unref?.();
-  return () => unwatchFile(file, listener);
+  return watchForChanges(
+    connectorsRecordFile(env),
+    () => {
+      // In order: a later change is read after an earlier one.
+      reading = reading.then(() => connectorsMode(env).then(onMode, () => undefined));
+    },
+    { settleMs: 100, ...options },
+  );
 }

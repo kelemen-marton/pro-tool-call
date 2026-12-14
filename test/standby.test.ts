@@ -71,7 +71,7 @@ describe('standby while running', () => {
     await mkdir(join(dir, 'pro-tool-call'), { recursive: true });
     const file = join(dir, 'pro-tool-call', 'claude-connectors.json');
     const modes: Array<string | undefined> = [];
-    const stop = watchConnectorsMode((mode) => modes.push(mode), env, 20);
+    const stop = watchConnectorsMode((mode) => modes.push(mode), env, { settleMs: 20 });
     try {
       await writeFile(file, JSON.stringify({ mode: 'show' }));
       await until(() => modes.at(-1) === 'show', 'show');
