@@ -146,7 +146,7 @@ export function renderOverview(overview: Overview, options: { compact?: boolean;
   const notes = [
     ...(terminal?.short ? ['REL: relayed via Pro-Tool-Call; DIR: direct. A wider window shows the full labels.'] : []),
     ...(overview.project ? [`Claude Code: for ${oneLine(overview.project, 300)}.`] : []),
-    'States: on, off, standby (Pro-Tool-Call loads nothing while the claude.ai connectors are used), ? (not known from the files), — (not in that client).',
+    'States: on, off, standby (its integrations hidden while the claude.ai connectors are used), ? (not known from the files), — (not in that client).',
     ...overview.notes,
   ];
   return [body, '', ...notes.map((n) => (options.format === 'markdown' ? `- ${mdCell(n)}` : n))].join('\n');

@@ -282,7 +282,7 @@ export async function collectOverview(
       ...(enabled ? { PTC_ENABLED: enabled } : {}),
     });
     const standby = record ? record.standby : mode === 'show';
-    // A running server keeps what it loaded; the saved mode says what the next start does.
+    // Servers from 0.13 follow the saved mode as it changes; older ones only at their next start.
     const next = record && record.standby !== (mode === 'show') ? (mode === 'show' ? ' (standby in new sessions)' : ' (loads again in new sessions)') : '';
     if (activation.disabled) notes.push(`${inst.where}: loads nothing (${oneLine(activation.disabled, 200)}).`);
     const label = [

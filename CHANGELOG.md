@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Tool descriptions: `list_agent_tasks` and `forget_agent_conversation` no longer say their `agent` parameter defaults to the default agent (leaving it out means all agents), and their `site` reads as a filter. `list_agents` is annotated as reaching the network, and `cancel_agent_task` as destructive and idempotent; `remove_site` as idempotent. Descriptions name the ask timeout in seconds, are shorter where they repeated the schema, and a forwarded tool's provenance label is shorter. Integration descriptions without a final period no longer run into the next sentence in the server instructions.
+- The README and SECURITY.md match the live standby and profile reloading, list every command and profile field, and fix the `terminalClients` example (`cursor-agent`, not `cursor-integration`).
+
 - `claude-connectors status --json` and `list --json` write their JSON to stdout, without the log prefix, so scripts can read it.
 - `ptc overview` says when a running server will start differently after `claude-connectors` changed the mode: "(standby in new sessions)" or "(loads again in new sessions)".
 - The local-server tests no longer read the real config folder, so they pass whatever the machine's `claude-connectors` mode is.

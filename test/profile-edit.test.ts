@@ -215,7 +215,7 @@ describe('profile edits: the claude.ai connectors an integration takes over', ()
     const profiles = parseProfiles({ integrations: { a: { preset: 'rovo', replacesConnectors: ['Slack'] }, b: { preset: 'rovo', replacesConnectors: [] }, c: { preset: 'rovo' } } });
     assert.equal(
       describeReplaced(profiles.integrations.values()),
-      'claude.ai connectors each integration takes over (replacesConnectors):\n  a: Slack\n  b: none\n  c: not set; "ptc integrations replaces c <connector>..." sets it (no names for none)',
+      'claude.ai connectors each integration takes over (replacesConnectors):\n  a: Slack\n  b: none\n  c: not set; "ptc integrations replaces c <connector>..." sets it (--none for none)',
     );
     assert.deepEqual(replacedConnectors(profiles.integrations.values()), [{ connector: 'Slack', by: ['a'] }]);
   });

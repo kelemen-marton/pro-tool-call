@@ -26,7 +26,7 @@ export interface RunRecord {
   /** The environment loaded: a name, `all`, or unset for everything without environments. */
   environment?: string;
   profilesFile: string;
-  /** On standby (`claude-connectors show`): nothing loaded. */
+  /** On standby (`claude-connectors show`): its integrations hidden. */
   standby: boolean;
   /** Why nothing loads, when nothing does for another reason. */
   disabled?: string;
