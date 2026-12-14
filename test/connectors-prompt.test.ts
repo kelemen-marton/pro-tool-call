@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { describeActivation, standby } from '../src/activation.ts';
+import { activate } from '../src/activation.ts';
 import { connectorsMode, replacedConnectors } from '../src/claude-connectors.ts';
 import { loadConfig } from '../src/config.ts';
 import { connectorsPrompt, connectorsPromptText } from '../src/connectors-prompt.ts';
@@ -53,16 +53,17 @@ describe('replacesConnectors', () => {
     assert.throws(one(['Ji\ufeffra']), /one line of visible text/);
     assert.throws(one(Array.from({ length: 21 }, (_, i) => `c${i}`)));
   });
-
-  it('is listed to switch back on while Pro-Tool-Call stands by, for the environment it would load', () => {
-    const p = profiles({ environments: { default: { select: 'rovo' } } });
-    const note = describeActivation(standby(p), p)!;
-    assert.match(note, /switch on in Claude's \+ menu while it stands by: Atlassian MCP \(by rovo\)\.$/);
-    assert.doesNotMatch(note, /Confluence/);
-  });
 });
 
 describe('connectors prompt', () => {
+  it('lists the connectors to switch back on for show, only those of the environment that loads', async () => {
+    // The server passes the activated profiles: integrations the environment leaves out have no connectors to switch.
+    const p = profiles({ environments: { default: { select: 'rovo' } } });
+    const text = await connectorsPromptText('show', activate(p, {}).profiles, env, true);
+    assert.match(text, /switch these claude.ai connectors back on while Pro-Tool-Call stands by: Atlassian MCP \(by rovo\)\./);
+    assert.doesNotMatch(text, /Confluence/);
+  });
+
   it('reports the mode and the connectors to switch off, changing nothing', async () => {
     const text = await connectorsPromptText(undefined, profiles(), env);
     assert.match(text, /has no connector mode saved yet, so its integrations load/);

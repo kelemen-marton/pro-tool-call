@@ -15,7 +15,6 @@ import { setting } from './config.ts';
 import { describeRun, localRun } from './local.ts';
 import { ALL_ENVIRONMENT, findSite, type Integration, type Profiles } from './profiles.ts';
 import { oneLine } from './text.ts';
-import { listReplaced, replacedConnectors } from './claude-connectors.ts';
 import { DISPLAY_NAME } from './meta.ts';
 
 export const ENABLED_VAR = 'PTC_ENABLED';
@@ -198,20 +197,6 @@ const none = (profiles: Profiles, disabled: string, warnings: string[] = []): Ac
   disabled,
   warnings,
 });
-
-/**
- * Nothing loaded while the claude.ai connectors are used instead (`claude-connectors show`): the plugin stays
- * enabled, so its command and start-up reminder keep working, but forwards nothing.
- */
-export function standby(profiles: Profiles): Activation {
-  // The connectors to switch back on are those of the integrations the environment would load.
-  const replaced = replacedConnectors(activate(profiles).profiles.integrations.values());
-  return none(
-    profiles,
-    'standby while the claude.ai connectors are used instead (claude-connectors show); /pro-tool-call:connectors hide or keep (the connectors prompt in other clients) loads them again' +
-      (replaced.length ? `. The claude.ai connectors its integrations take over, to switch on in Claude's + menu while it stands by: ${listReplaced(replaced)}` : ''),
-  );
-}
 
 /** What to load, from `PTC_ENABLED` and `PTC_ENV`. */
 export function activate(profiles: Profiles, env: NodeJS.ProcessEnv = process.env): Activation {

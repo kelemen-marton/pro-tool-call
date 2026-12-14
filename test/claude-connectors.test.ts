@@ -4,8 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { claudeConnectorsCommand, connectorsMode, connectorsState, isOff, setConnectors } from '../src/claude-connectors.ts';
-import { describeActivation, standby } from '../src/activation.ts';
-import { parseProfiles } from '../src/profiles.ts';
 
 type Hook = {
   currentMode: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
@@ -67,17 +65,13 @@ describe('claude-connectors', () => {
     assert.equal(await connectorsMode(env), 'show');
   });
 
-  it('saves the mode, which a server on standby follows', async () => {
+  it('saves the mode', async () => {
     assert.equal(await connectorsMode(env), undefined);
     for (const mode of ['keep', 'hide', 'show'] as const) {
       await claudeConnectorsCommand([mode], env);
       assert.equal(await connectorsMode(env), mode);
       assert.equal((await connectorsState(env)).mode, mode);
     }
-    const profiles = parseProfiles({ integrations: { rovo: { preset: 'rovo', sites: ['a.atlassian.net'] } } });
-    const off = standby(profiles);
-    assert.equal(off.profiles.integrations.size, 0);
-    assert.match(describeActivation(off, profiles)!, /loads no integrations: standby while the claude.ai connectors are used instead \(claude-connectors show\)/);
   });
 
   it('works without a settings file or a plugin, and says so', async () => {
