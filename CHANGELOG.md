@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `claude-connectors status --json` and `list --json` write their JSON to stdout, without the log prefix, so scripts can read it.
+- `ptc overview` says when a running server will start differently after `claude-connectors` changed the mode: "(standby in new sessions)" or "(loads again in new sessions)".
+- The local-server tests no longer read the real config folder, so they pass whatever the machine's `claude-connectors` mode is.
+
 ## [0.12.1] - 2026-12-14
 
 ### Changed

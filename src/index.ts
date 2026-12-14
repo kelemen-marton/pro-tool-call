@@ -242,7 +242,10 @@ async function main(argv: string[]): Promise<void> {
   }
   // Claude Code's settings, not the profiles: works with a broken profile file too.
   if (first === 'claude-connectors') {
-    log(await claudeConnectorsCommand(argv.slice(1)));
+    const out = await claudeConnectorsCommand(argv.slice(1));
+    // JSON is for scripts: stdout, without the log prefix.
+    if (argv.includes('--json')) process.stdout.write(`${out}\n`);
+    else log(out);
     return;
   }
   // Reads every installation's profile file itself, so a broken one doesn't stop it.

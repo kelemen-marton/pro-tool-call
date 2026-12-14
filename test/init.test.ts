@@ -60,6 +60,10 @@ describe('a2a-bridge init', () => {
       const again = await run('init');
       assert.notEqual(again.code, 0);
       assert.match(again.stderr, /already exists/);
+      const status = await run('claude-connectors', 'status', '--json');
+      assert.equal(status.code, 0, status.stderr);
+      assert.match(JSON.parse(status.stdout).mode, /^(hide|show|keep)$/, 'JSON goes to stdout, for scripts');
+      assert.doesNotMatch(status.stderr, /mode/);
       const help = await run('help');
       assert.match(help.stdout, /init\s+write a starter profile file/);
     } finally {

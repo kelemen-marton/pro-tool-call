@@ -154,7 +154,7 @@ describe('local servers with the real binary', () => {
   async function started(): Promise<{ bridge: ReturnType<typeof spawn>; pids: number[] }> {
     const file = join(dir, 'agents.json');
     await writeFile(file, JSON.stringify({ agents: { fx: { mcpMode: 'plain', mcpTools: { command: process.execPath, args: [FIXTURE] } } } }), { mode: 0o600 });
-    const env: NodeJS.ProcessEnv = { ...process.env, PTC_PROFILES: file, PTC_CREDENTIALS_DIR: join(dir, 'credentials') };
+    const env: NodeJS.ProcessEnv = { ...process.env, PTC_PROFILES: file, PTC_CREDENTIALS_DIR: join(dir, 'credentials'), XDG_CONFIG_HOME: join(dir, 'config') };
     delete env.PTC_ENV;
     delete env.A2A_BRIDGE_ENV;
     const bridge = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'serve'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
