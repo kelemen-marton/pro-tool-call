@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-14
+
+### Fixed
+
+- The release workflow pins `mcp-publisher` v1.8.23 again: v1.8.25 has no release files, so 0.13.0 reached npm but not the MCP Registry, the Claude Desktop extension or a GitHub release. 0.13.1 is 0.13.0 released everywhere.
+
 ## [0.13.0] - 2026-12-14
 
 ### Added
