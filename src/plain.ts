@@ -1154,11 +1154,14 @@ export class ForwardedMcpServer {
     });
   }
 
-  /** Lists every site's tools, never signing in: sites without a usable sign-in wait for the connect tool. */
+  /**
+   * Lists every site's tools, never signing in: sites without a usable sign-in wait for the connect tool. A site
+   * whose connection a profile reload kept, with its tools listed and unchanged since, is not asked again.
+   */
   async listAll(): Promise<void> {
     await Promise.all(
       this.#sites.map((site) =>
-        withoutSignIn(() => this.refresh(site)).catch((err: unknown) => {
+        withoutSignIn(() => this.refresh(site, { reuse: true })).catch((err: unknown) => {
           const where = `${this.profile.name}${site ? `@${site}` : ''}`;
           if (err instanceof SignInRequiredError) log(`${where}: not signed in, so its tools are not listed yet; ${connectToolName(this.profile)} signs in`);
           else log(`${where}: could not list its tools: ${oneLine(errorMessage(err), 300)}`);
@@ -1251,11 +1254,11 @@ export class ForwardedMcpServer {
    * Lists one site's tools (checking the sign-in is for that site), caches them and updates the client's
    * list. `afterSignIn` (the connect tool, an added site) may ask the user whether to show the server's views.
    */
-  async refresh(site: string | undefined, { afterSignIn = false }: { afterSignIn?: boolean } = {}): Promise<number> {
+  async refresh(site: string | undefined, { afterSignIn = false, reuse = false }: { afterSignIn?: boolean; reuse?: boolean } = {}): Promise<number> {
     const bridge = await this.#bridge(site);
     await bridge.identify();
     if (!bridge.plain) throw new Error(`${this.profile.name}: not in plain MCP mode`);
-    const tools = await bridge.plain.listTools();
+    const tools = (reuse ? bridge.plain.listed : undefined) ?? (await bridge.plain.listTools());
     const configured = bridge.plain.tools;
     await this.#loaded;
     this.#lists.set(site ?? '', { ...(site ? { site } : {}), tools, ...(configured ? { configured } : {}) });

@@ -25,6 +25,7 @@ import { currentTask, isInterruptedState, isTerminalState, SessionStore, type Se
 import { describeSkills, MEDIA_TYPE_SCHEMAS, planSkill, skillCatalog, type SkillPlan } from './skills.ts';
 import { connectToolName, ForwardedMcpServer, prefixOf, SITE_ARG } from './plain.ts';
 import { relayCapabilities, RelayRouter, type LocalPrompt } from './plain-relay.ts';
+import { ConnectionPool, integrationSignature, type PooledConnection } from './pool.ts';
 import { hiddenWhile, type Standby } from './standby.ts';
 import { addToProfile, deleteUserSite, removeFromProfile, saveUserSite } from './user-sites.ts';
 
@@ -196,6 +197,7 @@ export function createServer(
     activationNote,
     localPrompts = [],
     standby,
+    pool = new ConnectionPool(),
   }: {
     now?: () => number;
     plainStartup?: boolean;
@@ -205,6 +207,8 @@ export function createServer(
     localPrompts?: ReadonlyArray<(clientName: () => string | undefined) => LocalPrompt>;
     /** Hides the integrations while the claude.ai connectors are used instead (standby.ts). */
     standby?: Standby;
+    /** Connections shared with the servers a profile reload builds (pool.ts); else this server's own. */
+    pool?: ConnectionPool;
   } = {},
 ): McpServer {
   /**
@@ -214,15 +218,24 @@ export function createServer(
    * protocol details) while the current connection keeps serving. A card that
    * now names another endpoint origin or authorization server is not adopted
    * mid-session: credentials stay where they were signed in (see bindingOf).
+   * Kept in `pool` under the integration's signature, so a reload that leaves an
+   * integration as it was keeps its connections.
    */
-  interface Cached {
-    bridge: Promise<Bridge>;
-    /** The bridge once connected, for lookups that must not wait or sign in. */
-    ready?: Bridge;
-    at: number;
-    refreshing?: boolean;
-  }
-  const bridges = new Map<string, Cached>();
+  type Cached = PooledConnection;
+  const bridges = pool.connections;
+  const owner = {};
+  const signatures = new Map<string, string>();
+  /** The integration's signature, claimed for this server. */
+  const signatureOf = (profile: Integration): string => {
+    let signature = signatures.get(profile.name);
+    if (!signature) {
+      signature = integrationSignature(profile, config);
+      signatures.set(profile.name, signature);
+      pool.claim(owner, [signature]);
+    }
+    return signature;
+  };
+  const idOf = (profile: Integration, site: string | undefined): string => ConnectionPool.key(signatureOf(profile), profile.name, site);
   // For ${workspaceFolder}: the client's roots, if it has them.
   const workspaceFolder = async (): Promise<string | undefined> => {
     const roots = server.server.getClientCapabilities()?.roots
@@ -233,13 +246,14 @@ export function createServer(
       : undefined;
     return workspaceFolderFrom(roots);
   };
+  pool.claim(owner, [...profiles.integrations.values()].map(signatureOf), workspaceFolder);
   // Once the server has closed (a reloaded profile replaced it), nothing opens a connection again: a list change
   // or card refresh still pending would otherwise start a session or local server that is never closed.
   let closed = false;
   const getBridge = (profile: Integration, site?: string): Promise<Bridge> => {
     if (closed) return Promise.reject(new Error(`${profile.name}: this set of integrations has been replaced`));
-    const id = `${profile.name}@${site ?? ''}`;
-    const open = (reload = false): Promise<Bridge> => connect(profile, config, undefined, undefined, site, reload, { workspaceFolder });
+    const id = idOf(profile, site);
+    const open = (reload = false): Promise<Bridge> => connect(profile, config, undefined, undefined, site, reload, { workspaceFolder: pool.workspaceFolder });
     const cached = bridges.get(id);
     if (!cached) {
       const entry: Cached = { bridge: open(), at: now() };
@@ -353,7 +367,7 @@ export function createServer(
   const publicCard: CardSource = (profile) => {
     if (!profile.cardUrl) {
       // No public card (e.g. a Forge apiRoute agent): an extended card a connection already fetched.
-      const known = [...bridges.entries()].find(([id, c]) => id.startsWith(`${profile.name}@`) && c.ready?.knownCard())?.[1].ready?.knownCard();
+      const known = [...bridges.entries()].find(([id, c]) => ConnectionPool.isOf(id, signatureOf(profile), profile.name) && c.ready?.knownCard())?.[1].ready?.knownCard();
       return Promise.resolve(known);
     }
     const url = profile.cardUrl;
@@ -390,7 +404,7 @@ export function createServer(
     } catch (err) {
       log(`${profile.name}${site ? `@${site}` : ''}: ${oneLine(errorMessage(err), 1_000)}`);
       // The agent was not found where discovery looked: the next call looks again.
-      if (err instanceof DiscoveryError) bridges.delete(`${profile.name}@${site ?? ''}`);
+      if (err instanceof DiscoveryError) bridges.delete(idOf(profile, site));
       const text = formatError(err, {
         agent: profile.name,
         ...(site ? { site } : {}),
@@ -608,8 +622,8 @@ export function createServer(
   // When the client goes, so do the sites' MCP sessions and standing streams.
   server.server.onclose = () => {
     closed = true;
-    for (const entry of bridges.values()) void entry.bridge.then((b) => b.close()).catch(() => undefined);
-    bridges.clear();
+    // Those the next set of integrations also has stay open for it.
+    pool.release(owner);
   };
 
   // The A2A tools exist only when some agent takes A2A messages.
@@ -1267,8 +1281,8 @@ export function createServer(
           return errorResult(`Could not remove the site; the ${DISPLAY_NAME} log has the details.`);
         }
         removeFromProfile(profile, label);
-        const removed = bridges.get(`${agent}@${label}`);
-        bridges.delete(`${agent}@${label}`);
+        const removed = bridges.get(idOf(profile, label));
+        bridges.delete(idOf(profile, label));
         void removed?.bridge.then((b) => b.close()).catch(() => undefined);
         await forwardedServers.get(agent)!.removeSite(label);
         log(`${agent}: removed site ${label}`);

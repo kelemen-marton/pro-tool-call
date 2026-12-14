@@ -404,7 +404,7 @@ export class RestartPolicy {
   /** Why the server stays stopped, if it has failed too often. */
   get givenUp(): string | undefined {
     if (this.recent < MAX_FAILURES) return undefined;
-    return `it failed ${MAX_FAILURES} times within ${FAILURE_WINDOW_MS / 60_000} minutes and stays stopped until ${DISPLAY_NAME} restarts or its profile file changes; the last failure: ${this.#last ?? 'unknown'}`;
+    return `it failed ${MAX_FAILURES} times within ${FAILURE_WINDOW_MS / 60_000} minutes and stays stopped until ${DISPLAY_NAME} restarts or its integration's profile changes; the last failure: ${this.#last ?? 'unknown'}`;
   }
 
   /** How long to wait before starting the server again (0 when it may start now). */
