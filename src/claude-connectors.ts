@@ -2,7 +2,7 @@
  * `ptc claude-connectors hide|show|keep|status`: Pro-Tool-Call's integrations or the connectors of the user's
  * claude.ai account, or both. The mode is saved in `claude-connectors.json` in Pro-Tool-Call's config folder:
  * - `hide`: the integrations, not the connectors;
- * - `show`: the connectors; Pro-Tool-Call stays enabled but on standby, loading no integrations;
+ * - `show`: the connectors; Pro-Tool-Call stays enabled but on standby, its integrations hidden;
  * - `keep`: both.
  * The Pro-Tool-Call plugin stays enabled in every mode, so its command and start-up reminder keep working. Claude
  * Code in a terminal loads the connectors unless `ENABLE_CLAUDEAI_MCP_SERVERS` is false in its settings: `hide`
@@ -209,7 +209,7 @@ export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.
 
 const MODES: Record<ConnectorsMode, string> = {
   hide: `${DISPLAY_NAME} instead of the claude.ai connectors`,
-  show: `the claude.ai connectors; ${DISPLAY_NAME} on standby, loading no integrations`,
+  show: `the claude.ai connectors; ${DISPLAY_NAME} on standby, its integrations hidden`,
   keep: `${DISPLAY_NAME} and the claude.ai connectors`,
 };
 
@@ -270,7 +270,7 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
   return [
     describeConnectors(state),
     changed || recorded
-      ? 'Sessions started from now on use this; sessions already open keep what they loaded.'
+      ? `Running ${APP_NAME} servers switch within a few seconds (versions before 0.13 at their next start); Claude Code's setting applies to sessions started from now on.`
       : 'Nothing to change.',
     ...(action !== 'show' && !state.plugins.length ? [`Without the plugin, register ${APP_NAME} with Claude Code yourself (see the README).`] : []),
   ].join('\n');

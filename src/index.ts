@@ -34,7 +34,8 @@ import { connectorsPrompt } from './connectors-prompt.ts';
 import { collectOverview } from './overview.ts';
 import { overviewJson, renderOverview } from './overview-render.ts';
 import { installationOf, recordRun } from './runtime.ts';
-import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers, standby } from './activation.ts';
+import { Standby, watchConnectorsMode } from './standby.ts';
+import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
 import { createServer, describeIntegrations } from './server.ts';
@@ -282,8 +283,9 @@ async function main(argv: string[]): Promise<void> {
     case 'serve': {
       // Only the server is narrowed to this environment; the CLI commands see every agent.
       const environment = activate(profiles);
-      const standingBy = (await connectorsMode()) === 'show';
-      const activation = standingBy ? standby(profiles) : environment;
+      // Standby (connector mode show) hides the integrations without unloading them, and follows the mode live.
+      const standby = new Standby((await connectorsMode()) === 'show');
+      const activation = environment;
       for (const warning of activation.warnings) log(`Environment ${activation.environment}: ${warning}`);
       if (activation.disabled) log(`No integrations are loaded: ${activation.disabled}`);
       const dir = configDir();
@@ -295,19 +297,20 @@ async function main(argv: string[]): Promise<void> {
       const served = activation.profiles;
       const server = createServer(config, served, {
         ...(activationNote ? { activationNote } : {}),
+        standby,
         // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
         localPrompts: [
-          connectorsPrompt(environment.profiles, process.env, standingBy, async () =>
+          connectorsPrompt(environment.profiles, process.env, () => standby.on, async () =>
             renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' }),
           ),
         ],
       });
       // For `overview`: what this server loaded, until it exits; the client's name once it has connected.
-      const recordClient = await recordRun(
+      const updateRecord = await recordRun(
         {
           installation: installationOf(),
           profilesFile: config.profilesFile,
-          standby: standingBy,
+          standby: standby.on,
           ...(environment.environment ? { environment: environment.environment } : {}),
           ...(environment.disabled ? { disabled: environment.disabled } : {}),
         },
@@ -317,8 +320,13 @@ async function main(argv: string[]): Promise<void> {
       const initialized = server.server.oninitialized;
       server.server.oninitialized = () => {
         initialized?.();
-        recordClient(server.server.getClientVersion()?.name);
+        updateRecord({ client: server.server.getClientVersion()?.name });
       };
+      standby.onChange((on) => {
+        updateRecord({ standby: on });
+        log(on ? 'Standing by for the claude.ai connectors (connector mode show): the integrations are hidden.' : 'The connector mode changed: the integrations are back.');
+      });
+      watchConnectorsMode((mode) => standby.set(mode === 'show'));
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
@@ -326,7 +334,8 @@ async function main(argv: string[]): Promise<void> {
       const loaded = [...served.integrations.keys()];
       log(
         `${APP_NAME} ${VERSION} ready on stdio with integrations: ${loaded.join(', ') || 'none'}` +
-          (activation.environment ? ` (environment ${activation.environment})` : ''),
+          (activation.environment ? ` (environment ${activation.environment})` : '') +
+          (standby.on ? ', hidden while standing by for the claude.ai connectors' : ''),
       );
       return;
     }

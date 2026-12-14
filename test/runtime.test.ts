@@ -30,7 +30,7 @@ describe('runtime records', () => {
   });
 
   it("writes this process's record, private to the user, and adds the client's name once known", async () => {
-    const setClient = await recordRun({ installation: 'extension', profilesFile: '/p/i.json', standby: true, environment: 'irt' }, env);
+    const update = await recordRun({ installation: 'extension', profilesFile: '/p/i.json', standby: true, environment: 'irt' }, env);
     const file = join(runDir(env), `${process.pid}.json`);
     const first = JSON.parse(await readFile(file, 'utf8'));
     assert.deepEqual(Object.keys(first).sort(), ['environment', 'installation', 'pid', 'profilesFile', 'standby', 'startedAt']);
@@ -39,8 +39,10 @@ describe('runtime records', () => {
       assert.equal((await stat(file)).mode & 0o777, 0o600);
       assert.equal((await stat(runDir(env))).mode & 0o777, 0o700);
     }
-    setClient('claude-ai');
-    setClient('bad‮name');
+    update({ client: 'claude-ai' });
+    update({ client: 'bad‮name' });
+    update({ standby: false });
+    update({ standby: true });
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(JSON.parse(await readFile(file, 'utf8')).client, 'claude-ai');
     const [running] = await runningServers(env);

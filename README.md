@@ -93,11 +93,15 @@ Pick one of three modes with the plugin's command, `/pro-tool-call:connectors <m
 | Mode | Pro-Tool-Call | claude.ai connectors |
 | --- | --- | --- |
 | `hide` | loads your integrations | switched off |
-| `show` | on standby: enabled, but loads no integrations | on |
+| `show` | on standby: enabled, its integrations hidden | on |
 | `keep` | loads your integrations | on |
 
-The plugin stays enabled in every mode, so its command and reminder keep working; only what it loads changes. The
-mode is saved in `claude-connectors.json` in Pro-Tool-Call's config folder, and applies to sessions started from then on.
+The plugin stays enabled in every mode, so its command and reminder keep working; only what it shows changes. The
+mode is saved in `claude-connectors.json` in Pro-Tool-Call's config folder. Running Pro-Tool-Call servers follow it
+within a few seconds, in the sessions already open too: standby hides their tools (and relayed resources and prompts)
+and tells the client the tool list changed; `hide` or `keep` brings them back. Standby changes only what the client
+sees, never what was loaded or configured: the profile file, added sites, sign-ins and cached tool lists stay as they
+are, a call already running finishes, and connections and local servers stay up for when the tools come back.
 
 - **In Claude Desktop's Code tab**, the connectors follow your account's switches (the **+** menu), so the command has
   Claude switch them with the app's own tool. You approve the switches as the session's permission mode says. `hide`
@@ -116,7 +120,8 @@ npx -y pro-tool-call claude-connectors status
 ```
 
 At the start of each session the plugin says which mode is in effect, and unless it is `hide`, Claude offers once to
-switch to it. If you decline, nothing changes. Sessions already open keep what they loaded.
+switch to it. If you decline, nothing changes. `ENABLE_CLAUDEAI_MCP_SERVERS` is read only when a terminal session
+starts; in the Code tab the account's switches apply to open sessions too.
 
 **Which connectors to switch.** You may want only some connectors relayed through Pro-Tool-Call and the rest used
 directly. Name the claude.ai connectors each integration takes over in its `replacesConnectors`, as they appear in
@@ -129,8 +134,7 @@ Claude's **+** menu:
 Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the
 **+** menu, under the extension) with the same modes. A chat can't reach the account's switches, so the prompt saves the
 mode (and Claude Code's settings, where Claude Code is installed) and lists the connectors for you to switch in the **+**
-menu: off for `hide`, back on for `show`. On standby, Pro-Tool-Call's instructions list them too, and the new mode applies
-once Claude Desktop restarts.
+menu: off for `hide`, back on for `show`. Pro-Tool-Call follows the new mode in a few seconds, without a restart.
 
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
 `pro-tool-call-<version>.mcpb` from the [latest release](https://github.com/kelemen-marton/pro-tool-call/releases/latest) and open it,

@@ -75,7 +75,7 @@ describe('connectors prompt', () => {
     const text = await connectorsPromptText('HIDE', profiles(), env, true);
     assert.equal(await connectorsMode(env), 'hide');
     assert.match(text, /^I switched Pro-Tool-Call's connector mode to hide/);
-    assert.match(text, /takes effect when Pro-Tool-Call starts again/);
+    assert.match(text, /switches within a few seconds, in this chat and in the other running sessions: no restart needed/);
     assert.match(text, /switch off these claude.ai connectors/);
     const settings = JSON.parse(await readFile(join(env['CLAUDE_CONFIG_DIR']!, 'settings.json'), 'utf8'));
     assert.equal(settings.env.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
@@ -84,7 +84,7 @@ describe('connectors prompt', () => {
   it('show lists the connectors to switch back on, and leaves a missing Claude Code alone', async () => {
     const text = await connectorsPromptText('show', profiles(), env, true);
     assert.equal(await connectorsMode(env), 'show');
-    assert.match(text, /This already matches what it has loaded/);
+    assert.match(text, /This already matches what it shows/);
     assert.match(text, /switch these claude.ai connectors back on while Pro-Tool-Call stands by: Atlassian MCP \(by rovo, other\), Confluence \(by other\)\./);
     assert.equal(await stat(env['CLAUDE_CONFIG_DIR']!).catch(() => undefined), undefined);
   });
