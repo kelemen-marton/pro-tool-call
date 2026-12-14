@@ -10,7 +10,8 @@
  * Calls already running finish on the generation they started on, which closes once they have.
  *
  * Nothing is written: the profile file is only read. What outlives a generation is on disk already (sign-ins,
- * conversations, cached tool lists, added sites), so a new one picks it up; connections and local servers start again.
+ * conversations, cached tool lists, added sites), so a new one picks it up; connections and local servers are shared
+ * through pool.ts, so an integration the edit left as it was keeps them.
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -103,6 +104,8 @@ interface Generation {
 const CALL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** List changes within this time (a reload, then each site's list arriving) are told to the client once. */
 export const LIST_CHANGED_SETTLE_MS = 200;
+/** Running servers reload within this time of each other after an edit (a random delay each). */
+export const RELOAD_SPREAD_MS = 1_000;
 /** Resource subscriptions renewed on a new generation, at most. */
 const MAX_SUBSCRIPTIONS = 1_000;
 

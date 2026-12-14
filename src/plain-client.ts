@@ -311,6 +311,8 @@ export class PlainMcpClient {
   readonly #calls: ActiveCall[] = [];
   #level: LoggingLevel | undefined;
   #closed = false;
+  /** The tools last listed in the current session. */
+  #listed: Tool[] | undefined;
 
   constructor(endpoint: Endpoint, tools: ToolMap | undefined, auth: TokenProvider | undefined, opts: PlainClientOptions = {}) {
     this.endpoint = endpoint;
@@ -345,6 +347,14 @@ export class PlainMcpClient {
     await this.#applyLevel(client);
   }
 
+  /**
+   * The tools last listed in this session, while nothing has said they changed: what a profile reload that keeps
+   * this connection shows without listing them again.
+   */
+  get listed(): Tool[] | undefined {
+    return this.#listed;
+  }
+
   /** The server's tools, read page by page within the bounds. */
   async listTools(): Promise<Tool[]> {
     return this.#inSession(async (client) => {
@@ -356,6 +366,7 @@ export class PlainMcpClient {
         cursor = list.nextCursor;
         if (!cursor) break;
       }
+      this.#listed = tools;
       return tools;
     });
   }
@@ -463,6 +474,8 @@ export class PlainMcpClient {
 
   async #connect(): Promise<Session> {
     if (this.#closed) throw new Error(`${this.#label}: the connection was closed`);
+    // A new session (a local server started again, say) may offer other tools.
+    this.#listed = undefined;
     const restarts = this.#restarts;
     if (restarts) {
       const givenUp = restarts.givenUp;
@@ -486,7 +499,10 @@ export class PlainMcpClient {
     }
     // The SDK reports a failed standing stream here; the next call starts again if needed.
     client.onerror = (err) => log(`${this.#label}: ${oneLine(err.message, 300)}`);
-    client.setNotificationHandler(ToolListChangedNotificationSchema, () => this.#events.toolsChanged?.());
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      this.#listed = undefined;
+      this.#events.toolsChanged?.();
+    });
     client.setNotificationHandler(ResourceListChangedNotificationSchema, () => this.#events.resourcesChanged?.());
     client.setNotificationHandler(ResourceUpdatedNotificationSchema, (n) => this.#events.resourceUpdated?.(n.params.uri));
     client.setNotificationHandler(PromptListChangedNotificationSchema, () => this.#events.promptsChanged?.());

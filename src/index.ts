@@ -36,7 +36,8 @@ import { collectOverview } from './overview.ts';
 import { overviewJson, renderOverview } from './overview-render.ts';
 import { installationOf, recordRun } from './runtime.ts';
 import { Standby, watchConnectorsMode } from './standby.ts';
-import { LiveServer, watchProfileFile, type Served } from './live.ts';
+import { LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Served } from './live.ts';
+import { ConnectionPool } from './pool.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
@@ -298,6 +299,8 @@ async function main(argv: string[]): Promise<void> {
       }
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
       const overview = async (): Promise<string> => renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' });
+      // Connections shared across reloads: an integration a reload leaves as it was keeps them (pool.ts).
+      const pool = new ConnectionPool();
       /** One reading of the profile file, served; `fingerprint` identifies its content. */
       const serve = (read: Profiles, cfg: Config, fingerprint: string): Served => {
         const active = activate(read);
@@ -309,6 +312,7 @@ async function main(argv: string[]): Promise<void> {
             createServer(cfg, active.profiles, {
               ...(note ? { activationNote: note } : {}),
               standby: gate,
+              pool,
               // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
               localPrompts: [connectorsPrompt(active.profiles, process.env, () => gate.on, overview)],
             }),
@@ -372,7 +376,8 @@ async function main(argv: string[]): Promise<void> {
       const watchers = [
         watchConnectorsMode((mode) => standby.set(mode === 'show')),
         // Edits to the profile file are served without a restart, once they can be read and checked.
-        watchProfileFile(envConfig.profilesFile, () => void live.reload()),
+        // Each running server a moment apart, so one edit doesn't start every client's changed servers at once.
+        watchProfileFile(envConfig.profilesFile, () => void setTimeout(() => void live.reload(), Math.random() * RELOAD_SPREAD_MS).unref()),
       ];
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
