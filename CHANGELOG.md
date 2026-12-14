@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Edits to the profile file apply while Pro-Tool-Call runs. It watches the file, reads and checks it after a change, builds the new integrations in full, and switches to them in one step, telling the client the lists changed. A file that can't be read or checked, or that would leave the running environment with nothing to load, leaves the integrations as they were, with the reason in the log. Calls already running finish on the integrations they started on. Sign-ins, conversations, cached tool lists and added sites carry over; connections and local servers start again. The client now talks to a front server whose capabilities cover every integration, so a reload can add ones that relay resources or prompts.
+
 ### Changed
 
 - Standby follows the connector mode live: running servers watch `claude-connectors.json` and, within about a second, hide their integrations' tools (and relayed resources and prompts) for `show` and bring them back for `hide` or `keep`, telling the client the tool list changed. No restart, so open sessions keep their history. Standby only hides: nothing is unloaded, and the profile file, added sites, sign-ins and cached tool lists are not touched. Tools that arrive while standing by start hidden, a hidden tool can't be called, and sites are listed only once the tools are shown. The run record, the overview and the `connectors` prompt follow the switch.

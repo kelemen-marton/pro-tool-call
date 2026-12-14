@@ -84,6 +84,26 @@ describe('standby while running', () => {
     }
   });
 
+  it('opens no connection once the server has closed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ptc-closed-server-'));
+    dirs.push(dir);
+    const config = loadConfig({ PTC_CREDENTIALS_DIR: join(dir, 'credentials'), PTC_USER_SITES: join(dir, 'user-sites.json') });
+    const profiles = parseProfiles({ agents: { mon: { mcpTools: { url: 'https://127.0.0.1:9/mcp' }, mcpMode: 'plain', auth: { type: 'none' } } } });
+    const server = createServer(config, profiles, { plainStartup: false });
+    const client = new Client({ name: 'test', version: '0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      // What closing does to the server's connections, while the client can still ask (a list change or card refresh still pending).
+      server.server.onclose?.();
+      const result = await client.callTool({ name: 'mon__connect', arguments: {} });
+      assert.equal(result.isError, true);
+      assert.match(JSON.stringify(result.content), /has been replaced/);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('hides the integrations from a connected client and brings them back, telling it the list changed', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ptc-standby-server-'));
     dirs.push(dir);

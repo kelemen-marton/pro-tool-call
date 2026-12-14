@@ -15,6 +15,7 @@
  *   <command> help | --help | -h             show the help page
  *   <command> --version | -v                 print the version
  */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -35,10 +36,11 @@ import { collectOverview } from './overview.ts';
 import { overviewJson, renderOverview } from './overview-render.ts';
 import { installationOf, recordRun } from './runtime.ts';
 import { Standby, watchConnectorsMode } from './standby.ts';
+import { LiveServer, watchProfileFile, type Served } from './live.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
-import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, type Integration, type Profiles } from './profiles.ts';
+import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
-import { createServer, describeIntegrations } from './server.ts';
+import { createServer, describeIntegrations, serverInstructions } from './server.ts';
 import { describeSite, matchSite, missingSiteIdentity, normaliseSite, siteIdentityHook, type SiteIdentity } from './sites.ts';
 import { AuthStore } from './store.ts';
 
@@ -263,6 +265,8 @@ async function main(argv: string[]): Promise<void> {
     await setReplaces(config.profilesFile, argv.slice(2));
     return;
   }
+  // Without the profile's settings: what a reloaded profile file starts from.
+  const envConfig = config;
   const profiles = await loadProfiles(config.profilesFile);
   const loggingFromEnv = config.logPayloads;
   config = withProfileSettings(config, profiles);
@@ -293,18 +297,56 @@ async function main(argv: string[]): Promise<void> {
         log(`Using the config folder from before the rename, ${dir}; rename it to ${APP_DIR_NAME} (in the same parent folder) when convenient.`);
       }
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
+      const overview = async (): Promise<string> => renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' });
+      /** One reading of the profile file, served; `fingerprint` identifies its content. */
+      const serve = (read: Profiles, cfg: Config, fingerprint: string): Served => {
+        const active = activate(read);
+        const note = describeActivation(active, read);
+        return {
+          fingerprint,
+          names: [...active.profiles.integrations.keys()],
+          create: (gate) =>
+            createServer(cfg, active.profiles, {
+              ...(note ? { activationNote: note } : {}),
+              standby: gate,
+              // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
+              localPrompts: [connectorsPrompt(active.profiles, process.env, () => gate.on, overview)],
+            }),
+        };
+      };
+      const startedWithFile = existsSync(config.profilesFile);
+      const fingerprintOf = async (file: string): Promise<string> => createHash('sha256').update((await readProfileFile(file))?.text ?? '').digest('hex');
       const activationNote = describeActivation(activation, profiles);
       const served = activation.profiles;
-      const server = createServer(config, served, {
-        ...(activationNote ? { activationNote } : {}),
+      const live = new LiveServer({
+        instructions: serverInstructions(served, { ...(activationNote ? { activationNote } : {}), standby: true }),
+        first: serve(profiles, config, await fingerprintOf(config.profilesFile)),
         standby,
-        // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
-        localPrompts: [
-          connectorsPrompt(environment.profiles, process.env, () => standby.on, async () =>
-            renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' }),
-          ),
-        ],
+        drainMs: Math.max(config.askTimeoutMs, config.requestTimeoutMs) + 5_000,
+        // A reading that can't be served throws, and the integrations stay as they are.
+        read: async () => {
+          const file = envConfig.profilesFile;
+          // A file that is briefly gone (an editor saving, a checkout) is not the built-in profile.
+          if (startedWithFile && !(await readProfileFile(file))) throw new Error(`${file} is missing`);
+          // Read before and after: an edit landing in between is served by the reload it triggers, not under this one's name.
+          const fingerprint = await fingerprintOf(file);
+          const read = await loadProfiles(file);
+          if ((await fingerprintOf(file)) !== fingerprint) throw new Error('it changed while it was read; the next change event reads it again');
+          // The same checks and notes as at startup: a file that couldn't start the server isn't served either.
+          checkEnvironments(read, file);
+          const cfg = withProfileSettings(envConfig, read);
+          if (cfg.logPayloads && !config.logPayloads) log(`Request logging is now on ("logPayloads" in ${file}): every message sent to an agent is written to this log.`);
+          if (read.localServersSkipped) log(`Note: ${read.localServersSkipped}.`);
+          for (const note of await mergeUserSites(cfg, read)) log(note);
+          await addSavedSites(cfg, read);
+          for (const message of missingSiteIdentity(read.integrations.values())) log(message);
+          const active = activate(read);
+          if (active.disabled && !activation.disabled) throw new Error(`it would load nothing: ${active.disabled}`);
+          for (const warning of active.warnings) log(`Environment ${active.environment}: ${warning}`);
+          return serve(read, cfg, fingerprint);
+        },
       });
+      const server = live.server;
       // For `overview`: what this server loaded, until it exits; the client's name once it has connected.
       const updateRecord = await recordRun(
         {
@@ -317,20 +359,22 @@ async function main(argv: string[]): Promise<void> {
         process.env,
         (message) => log(`Note: ${message}`),
       );
-      const initialized = server.server.oninitialized;
-      server.server.oninitialized = () => {
+      const initialized = server.oninitialized;
+      server.oninitialized = () => {
         initialized?.();
-        updateRecord({ client: server.server.getClientVersion()?.name });
+        updateRecord({ client: server.getClientVersion()?.name });
       };
       standby.onChange((on) => {
         updateRecord({ standby: on });
         log(on ? 'Standing by for the claude.ai connectors (connector mode show): the integrations are hidden.' : 'The connector mode changed: the integrations are back.');
       });
       watchConnectorsMode((mode) => standby.set(mode === 'show'));
+      // Edits to the profile file are served without a restart, once they can be read and checked.
+      watchProfileFile(envConfig.profilesFile, () => void live.reload());
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
-      process.stdin.once('end', () => void server.close().catch(() => undefined));
+      process.stdin.once('end', () => void server.close().then(() => live.close()).catch(() => undefined));
       const loaded = [...served.integrations.keys()];
       log(
         `${APP_NAME} ${VERSION} ready on stdio with integrations: ${loaded.join(', ') || 'none'}` +

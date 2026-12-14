@@ -283,6 +283,16 @@ A2A has no core field for choosing a skill yet ([a2aproject/A2A#1989](https://gi
 
 ## Integrations: the profile file
 
+**Edits apply while it runs.** Pro-Tool-Call watches its profile file. After an edit (by hand, or with
+`ptc integrations add` or `replaces`) it reads and checks the file, builds the new set of integrations in full, and only
+then switches to it in one step, telling the client the tool list changed: no restart, and open sessions keep their
+history. If the file can't be read or checked (the same checks as at startup), is missing, or would leave the running
+environment with nothing to load (say, the environment `PTC_ENV` names is gone), the integrations stay as they were and
+the log says why; fix the file and the
+next save is picked up. Calls already running finish on the integrations they started on. Sign-ins, conversations,
+cached tool lists and added sites are on disk, so they carry over; connections and local servers start again. Settings
+read from the environment (`PTC_ENV`, `PTC_PROFILES`) and the server's instructions stay as they were at the start.
+
 Everything Pro-Tool-Call connects to is an **integration**: an A2A agent (Rovo, your own agents), a remote MCP server whose tools it forwards (plain mode), or a local MCP server it starts. Each is one entry under `"integrations"` in the profile file, with its sites, and environments choose which load. Files and commands from before this name keep working: `"agents"` as the key (not both in one file), `agents.json` as the file while there is no `integrations.json`, and `ptc agents` / `agents add`. Sign-ins are stored by each entry's name, so the new names need no migration.
 
 The profile file is `~/.config/pro-tool-call/integrations.json`. Use `PTC_PROFILES` to point elsewhere. Without the file, only the built-in Rovo agent is loaded (Pro-Tool-Call says so in its log). Pro-Tool-Call never writes this file on its own: `ptc init` writes a starter one with the Rovo agent and the `terminalClients` list, and it never overwrites an existing file.
