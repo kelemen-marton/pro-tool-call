@@ -94,6 +94,7 @@ interface Generation {
   follow: (on: boolean) => void;
   running: number;
   drained?: () => void;
+  closed?: boolean;
 }
 
 /** Longer than any call waits: the client in front decides when to give up, and cancels. */
@@ -133,6 +134,8 @@ export class LiveServer {
     const initialized = this.server.oninitialized;
     this.server.oninitialized = () => {
       initialized?.();
+      // Once: a repeated notification must not start a second generation.
+      if (this.#current) return;
       this.#current = this.#build(options.first);
       this.#current.catch((err: unknown) => log(`Could not start the integrations: ${oneLine(errorMessage(err), 500)}`));
     };
@@ -244,48 +247,71 @@ export class LiveServer {
   }
 
   async #close(generation: Generation): Promise<void> {
+    generation.closed = true;
     this.#old.delete(generation);
     this.#options.standby.offChange(generation.follow);
     await generation.client.close().catch(() => undefined);
     await generation.server.close().catch(() => undefined);
   }
 
-  /** The current generation; the request waits while it starts. */
+  /**
+   * The current generation, counted as running a request until `#release`; the request waits while it starts. One
+   * retired while the request waited is skipped.
+   */
   async #generation(): Promise<Generation> {
-    if (!this.#current) throw new McpError(ErrorCode.InternalError, `${DISPLAY_NAME} has not started its integrations yet`);
-    return this.#current;
+    for (;;) {
+      if (!this.#current) throw new McpError(ErrorCode.InternalError, `${DISPLAY_NAME} has not started its integrations yet`);
+      const pending = this.#current;
+      const generation = await pending;
+      // Counted here, in the same step as the check, so the switch can't close it under this request.
+      if (!generation.closed && !this.#old.has(generation)) {
+        generation.running++;
+        return generation;
+      }
+      if (pending === this.#current) throw new McpError(ErrorCode.InternalError, `${DISPLAY_NAME}'s integrations have closed`);
+    }
   }
 
   /** Passes a request on to the current generation, if it offers `what`; else `empty`. */
   #forward<T extends ZodType>(schema: T, offers: (c: ServerCapabilities) => unknown, empty?: () => unknown) {
     return async (request: { method: string; params?: Record<string, unknown> }, extra: { signal: AbortSignal; sendNotification: (n: never) => Promise<void> }) => {
       const generation = await this.#generation();
-      if (!offers(generation.client.getServerCapabilities() ?? {})) {
-        if (empty) return empty();
-        throw new McpError(ErrorCode.MethodNotFound, `${request.method} is not offered by the current integrations`);
-      }
-      const { _meta, ...params } = request.params ?? {};
-      const token = (_meta as { progressToken?: string | number } | undefined)?.progressToken;
-      const options: RequestOptions = {
-        signal: extra.signal,
-        timeout: CALL_TIMEOUT_MS,
-        ...(token !== undefined
-          ? {
-              onprogress: (progress) => {
-                void extra.sendNotification({ method: 'notifications/progress', params: { ...progress, progressToken: token } } as never).catch(() => undefined);
-              },
-            }
-          : {}),
-      };
-      const meta = _meta && typeof _meta === 'object' ? Object.fromEntries(Object.entries(_meta).filter(([k]) => k !== 'progressToken')) : undefined;
-      generation.running++;
       try {
-        return await generation.client.request({ method: request.method, params: { ...params, ...(meta && Object.keys(meta).length ? { _meta: meta } : {}) } } as never, schema, options);
+        return await this.#send(generation, schema, offers, empty, request, extra);
       } finally {
         generation.running--;
         if (generation.running === 0) generation.drained?.();
       }
     };
+  }
+
+  async #send<T extends ZodType>(
+    generation: Generation,
+    schema: T,
+    offers: (c: ServerCapabilities) => unknown,
+    empty: (() => unknown) | undefined,
+    request: { method: string; params?: Record<string, unknown> },
+    extra: { signal: AbortSignal; sendNotification: (n: never) => Promise<void> },
+  ): Promise<unknown> {
+    if (!offers(generation.client.getServerCapabilities() ?? {})) {
+      if (empty) return empty();
+      throw new McpError(ErrorCode.MethodNotFound, `${request.method} is not offered by the current integrations`);
+    }
+    const { _meta, ...params } = request.params ?? {};
+    const token = (_meta as { progressToken?: string | number } | undefined)?.progressToken;
+    const options: RequestOptions = {
+      signal: extra.signal,
+      timeout: CALL_TIMEOUT_MS,
+      ...(token !== undefined
+        ? {
+            onprogress: (progress) => {
+              void extra.sendNotification({ method: 'notifications/progress', params: { ...progress, progressToken: token } } as never).catch(() => undefined);
+            },
+          }
+        : {}),
+    };
+    const meta = _meta && typeof _meta === 'object' ? Object.fromEntries(Object.entries(_meta).filter(([k]) => k !== 'progressToken')) : undefined;
+    return generation.client.request({ method: request.method, params: { ...params, ...(meta && Object.keys(meta).length ? { _meta: meta } : {}) } } as never, schema, options);
   }
 
   #handlers(): void {

@@ -314,6 +314,7 @@ async function main(argv: string[]): Promise<void> {
             }),
         };
       };
+      const startedWithFile = existsSync(config.profilesFile);
       const fingerprintOf = async (file: string): Promise<string> => createHash('sha256').update((await readProfileFile(file))?.text ?? '').digest('hex');
       const activationNote = describeActivation(activation, profiles);
       const served = activation.profiles;
@@ -324,11 +325,21 @@ async function main(argv: string[]): Promise<void> {
         drainMs: Math.max(config.askTimeoutMs, config.requestTimeoutMs) + 5_000,
         // A reading that can't be served throws, and the integrations stay as they are.
         read: async () => {
-          const fingerprint = await fingerprintOf(envConfig.profilesFile);
-          const read = await loadProfiles(envConfig.profilesFile);
+          const file = envConfig.profilesFile;
+          // A file that is briefly gone (an editor saving, a checkout) is not the built-in profile.
+          if (startedWithFile && !(await readProfileFile(file))) throw new Error(`${file} is missing`);
+          // Read before and after: an edit landing in between is served by the reload it triggers, not under this one's name.
+          const fingerprint = await fingerprintOf(file);
+          const read = await loadProfiles(file);
+          if ((await fingerprintOf(file)) !== fingerprint) throw new Error('it changed while it was read; the next change event reads it again');
+          // The same checks and notes as at startup: a file that couldn't start the server isn't served either.
+          checkEnvironments(read, file);
           const cfg = withProfileSettings(envConfig, read);
+          if (cfg.logPayloads && !config.logPayloads) log(`Request logging is now on ("logPayloads" in ${file}): every message sent to an agent is written to this log.`);
+          if (read.localServersSkipped) log(`Note: ${read.localServersSkipped}.`);
           for (const note of await mergeUserSites(cfg, read)) log(note);
           await addSavedSites(cfg, read);
+          for (const message of missingSiteIdentity(read.integrations.values())) log(message);
           const active = activate(read);
           if (active.disabled && !activation.disabled) throw new Error(`it would load nothing: ${active.disabled}`);
           for (const warning of active.warnings) log(`Environment ${active.environment}: ${warning}`);

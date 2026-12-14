@@ -230,7 +230,11 @@ export function createServer(
       : undefined;
     return workspaceFolderFrom(roots);
   };
+  // Once the server has closed (a reloaded profile replaced it), nothing opens a connection again: a list change
+  // or card refresh still pending would otherwise start a session or local server that is never closed.
+  let closed = false;
   const getBridge = (profile: Integration, site?: string): Promise<Bridge> => {
+    if (closed) return Promise.reject(new Error(`${profile.name}: this set of integrations has been replaced`));
     const id = `${profile.name}@${site ?? ''}`;
     const open = (reload = false): Promise<Bridge> => connect(profile, config, undefined, undefined, site, reload, { workspaceFolder });
     const cached = bridges.get(id);
@@ -264,6 +268,7 @@ export function createServer(
     JSON.stringify([b.endpoint.url, b.endpoint.transport ?? 'jsonrpc', b.oauth?.as.issuer ?? '', b.oauth?.as.tokenEndpoint ?? '']);
 
   const refresh = async (id: string, cached: Cached, open: (reload?: boolean) => Promise<Bridge>, replaced: () => void): Promise<void> => {
+    if (closed) return;
     cached.refreshing = true;
     try {
       const current = await cached.bridge;
@@ -595,6 +600,7 @@ export function createServer(
 
   // When the client goes, so do the sites' MCP sessions and standing streams.
   server.server.onclose = () => {
+    closed = true;
     for (const entry of bridges.values()) void entry.bridge.then((b) => b.close()).catch(() => undefined);
     bridges.clear();
   };

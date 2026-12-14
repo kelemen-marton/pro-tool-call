@@ -112,6 +112,27 @@ describe('live profile reload', () => {
     await client.close();
   });
 
+  it('starts one generation however often the client says it is initialized, and never sends a request to a retired one', async () => {
+    let built = 0;
+    const counted = (served: Served): Served => ({ ...served, create: (standby) => (built++, served.create(standby)) });
+    let n = 0;
+    const live = new LiveServer({ instructions: '', first: counted(generation('g0', ['a'])), read: async () => counted(generation(`g${++n}`, ['a'])), standby: new Standby(), drainMs: 5_000 });
+    const { client } = await connect(live);
+    await client.listTools();
+    await client.notification({ method: 'notifications/initialized' });
+    await client.listTools();
+    assert.equal(built, 1);
+    // Calls racing the switches all land on a generation that is still open.
+    const calls: Promise<unknown>[] = [];
+    for (let i = 0; i < 20; i++) {
+      calls.push(client.callTool({ name: 'a', arguments: {} }));
+      if (i % 4 === 0) calls.push(live.reload());
+    }
+    const results = await Promise.allSettled(calls);
+    assert.deepEqual(results.filter((r) => r.status === 'rejected'), []);
+    await client.close();
+  });
+
   it('keeps standby across generations', async () => {
     const standby = new Standby(true);
     const live = new LiveServer({ instructions: '', first: generation('one', ['a']), read: async () => generation('two', ['b']), standby, drainMs: 1_000 });
@@ -155,6 +176,13 @@ describe('live profile reload', () => {
       assert.equal(await connects(), 'alpha__connect,beta__connect');
       await writeFile(file, '{ "integrations": ');
       await until(() => /not valid JSON/.test(log), 'the broken file');
+      assert.equal(await connects(), 'alpha__connect,beta__connect');
+      // An environment naming an integration the file doesn't have would stop the server at its next start.
+      await writeFile(file, profile(plain('alpha', 9), { work: 'alpha, nowhere' }));
+      await until(() => /environment work/.test(log), 'the environment check');
+      assert.equal(await connects(), 'alpha__connect,beta__connect');
+      await rm(file);
+      await until(() => /is missing/.test(log), 'the missing file');
       assert.equal(await connects(), 'alpha__connect,beta__connect');
     } finally {
       await client.close();
