@@ -75,7 +75,11 @@ describe('reusing integrations across reloads', () => {
     await Promise.all([live.server.connect(b), client.connect(a)]);
     const call = async (name: string) => JSON.parse(answer((await client.callTool({ name, arguments: {} }, CallToolResultSchema, { timeout: 30_000 })) as CallToolResult));
     try {
-      await until(async () => (await client.listTools()).tools.some((t) => t.name === 'edited__whoami'), 'the tools');
+      const listed = async (): Promise<boolean> => {
+        const names = (await client.listTools()).tools.map((t) => t.name);
+        return names.includes('kept__whoami') && names.includes('edited__whoami');
+      };
+      await until(listed, 'the tools');
       const kept = (await call('kept__whoami')).pid as number;
       const edited = await call('edited__whoami');
       assert.deepEqual(edited.args, ['v1']);
@@ -95,7 +99,7 @@ describe('reusing integrations across reloads', () => {
       }
       assert.equal(listings.length, 1, `only the edited integration is listed again: ${listings.join(', ')}`);
       // Listed at once: the kept site's list came with its connection, and the edited one is listed again.
-      await until(async () => (await client.listTools()).tools.some((t) => t.name === 'edited__whoami'), 'the tools after the reload');
+      await until(listed, 'the tools after the reload');
       assert.equal((await call('kept__whoami')).pid, kept, 'the unchanged server kept running');
       const again = await call('edited__whoami');
       assert.deepEqual(again.args, ['v2']);

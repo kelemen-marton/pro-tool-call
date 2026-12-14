@@ -119,6 +119,23 @@ describe('live profile reload', () => {
     await client.close();
   });
 
+  it('closes an earlier generation whose call never ends once drainMs has passed', async () => {
+    const closed: string[] = [];
+    const first = generation('one', ['a'], { release: new Promise<void>(() => undefined), closed });
+    const live = new LiveServer({ instructions: '', first, read: async () => generation('two', ['b'], { closed }), standby: new Standby(), drainMs: 300 });
+    const { client } = await connect(live);
+    await client.listTools();
+    const running = client.callTool({ name: 'slow', arguments: {} });
+    running.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(await live.reload(), 'reloaded');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(closed.length, 0, 'still running within drainMs');
+    await until(() => closed.includes('one'), 'the earlier generation to close');
+    await assert.rejects(running);
+    await client.close();
+  });
+
   it('starts one generation however often the client says it is initialized, and never sends a request to a retired one', async () => {
     let built = 0;
     const counted = (served: Served): Served => ({ ...served, create: (standby) => (built++, served.create(standby)) });

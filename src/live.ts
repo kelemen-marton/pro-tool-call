@@ -84,7 +84,10 @@ export interface LiveOptions {
   fingerprint?(): Promise<string>;
   /** Shared with every generation; follows the connector mode. */
   standby: Standby;
-  /** How long an earlier generation may finish its calls before it is closed anyway. */
+  /**
+   * How long an earlier generation may finish its calls before it is closed anyway (DRAIN_LIMIT_MS in the server).
+   * It closes as soon as its last call has finished; this only bounds a call that never does.
+   */
   drainMs: number;
 }
 
@@ -104,6 +107,12 @@ interface Generation {
 const CALL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** List changes within this time (a reload, then each site's list arriving) are told to the client once. */
 export const LIST_CHANGED_SETTLE_MS = 200;
+/**
+ * How long calls on an earlier generation may still run. Each call has its own limits (the ask and request timeouts,
+ * up to five request timeouts for one that reports progress, ten minutes for each question to the user, a sign-in
+ * in the browser), which together can pass several minutes: this is only the backstop for one that never ends.
+ */
+export const DRAIN_LIMIT_MS = 60 * 60 * 1000;
 /** Running servers reload within this time of each other after an edit (a random delay each). */
 export const RELOAD_SPREAD_MS = 1_000;
 /** Resource subscriptions renewed on a new generation, at most. */
@@ -294,7 +303,12 @@ export class LiveServer {
       clearTimeout(timer);
       void this.#close(generation);
     };
-    const timer = setTimeout(done, this.#options.drainMs);
+    const timer = setTimeout(() => {
+      if (generation.running > 0) {
+        log(`Closing the integrations an earlier profile file started, with ${generation.running} call(s) still running after ${Math.round(this.#options.drainMs / 60_000)} minutes.`);
+      }
+      done();
+    }, this.#options.drainMs);
     timer.unref();
     if (generation.running === 0) done();
     else generation.drained = done;
