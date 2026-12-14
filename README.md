@@ -820,7 +820,9 @@ What can't be told from the files shows as `?`:
 - **claude.ai connectors:** their switches are your account's, which only the app shows.
 - **Plugins synced from your organization:** they are kept in an undocumented format.
 
-On a terminal the table fits the window, with borders and colour (none with `NO_COLOR`). Piped, it is plain aligned
+On a terminal the table fits the window's width (120 columns when it can't be told), with borders and colour (none with
+`NO_COLOR`). When the full labels don't fit, it uses short ones: `REL` (relayed via Pro-Tool-Call), `DIR` (direct),
+`MCP`, `A2A` and `A2A/MCP`. The name keeps at least 20 characters, and a long cell wraps onto up to three lines. Piped, it is plain aligned
 text. `--markdown` writes a Markdown table and `--json` both views as JSON; `--no-skills` leaves out skills.
 
 Elsewhere:
