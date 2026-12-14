@@ -44,6 +44,11 @@ export class Standby {
     this.#listeners.add(listener);
   }
 
+  /** Stops calling `listener`. */
+  offChange(listener: (on: boolean) => void): void {
+    this.#listeners.delete(listener);
+  }
+
   /** Runs `task` now when active, else once at the next switch to active. */
   whenActive(task: () => void): void {
     if (!this.#on) return task();

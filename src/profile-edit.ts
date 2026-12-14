@@ -298,6 +298,6 @@ export async function editProfileFile(file: string, change: (raw: Json) => Profi
     await handle.close();
   }
   await rename(temp, target);
-  deps.show(`Wrote ${file} (the previous file is ${file}.bak). The next start of the server uses it.`);
+  deps.show(`Wrote ${file} (the previous file is ${file}.bak). Running servers pick it up within a few seconds (versions before 0.13 at their next start).`);
   return true;
 }
