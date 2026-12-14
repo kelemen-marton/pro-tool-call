@@ -297,8 +297,8 @@ integrations in full, and only then switches to it in one step, telling the clie
 changed: no restart, and open sessions keep their history. If the file can't be read or checked (the same checks as at
 startup), has gone missing, or would leave the running environment with nothing to load (say, the environment `PTC_ENV`
 names is gone), the integrations stay as they were and the log says why; the next save is picked up. A file created
-while it runs (`ptc init`) is loaded too. Calls already running finish on the integrations they started on, for up to
-the ask or request timeout. Sign-ins, conversations, cached tool lists and added sites are on disk, so they carry over.
+while it runs (`ptc init`) is loaded too. Calls already running finish on the integrations they started on, however long
+their own limits let them run (a call reporting progress, a question to the user, a sign-in), up to an hour. Sign-ins, conversations, cached tool lists and added sites are on disk, so they carry over.
 An integration whose profile the edit left as it was keeps its connections, and its local servers keep running and
 aren't listed again; one that changed gets new ones, and one that was removed is stopped once its calls have finished.
 Running servers reload up to a second apart, so one edit doesn't start every client's servers at the same moment.

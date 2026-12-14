@@ -36,7 +36,7 @@ import { collectOverview } from './overview.ts';
 import { overviewJson, renderOverview } from './overview-render.ts';
 import { installationOf, recordRun } from './runtime.ts';
 import { Standby, watchConnectorsMode } from './standby.ts';
-import { LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Served } from './live.ts';
+import { DRAIN_LIMIT_MS, LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Served } from './live.ts';
 import { ConnectionPool } from './pool.ts';
 import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
@@ -326,7 +326,7 @@ async function main(argv: string[]): Promise<void> {
         instructions: serverInstructions(served, { ...(activationNote ? { activationNote } : {}), standby: true }),
         first: serve(profiles, config, await fingerprintOf(config.profilesFile)),
         standby,
-        drainMs: Math.max(config.askTimeoutMs, config.requestTimeoutMs) + 5_000,
+        drainMs: DRAIN_LIMIT_MS,
         fingerprint: () => fingerprintOf(envConfig.profilesFile),
         // A reading that can't be served throws, and the integrations stay as they are.
         read: async () => {
