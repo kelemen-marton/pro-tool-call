@@ -256,6 +256,22 @@ describe('overview output', () => {
     assert.match(renderOverview(result, { format: 'terminal', columns: 200, colour: true }), /\u001b\[32mon/);
   });
 
+  it('uses short labels and wraps long cells only when the full table is too wide, keeping 20 characters for the name', () => {
+    const wide = renderOverview(result, { format: 'terminal', columns: 400, compact: true });
+    assert.match(wide, /via PTC \[default\] plugin/);
+    assert.doesNotMatch(wide, /REL|DIR/);
+    const narrow = renderOverview(result, { format: 'terminal', columns: 70, compact: true });
+    const table = narrow.split('\n').filter((l) => l.startsWith('│'));
+    for (const line of table) assert.ok([...line].length <= 70, line);
+    assert.match(narrow, /│ MCP +│ remote/);
+    assert.match(renderOverview(result, { format: 'terminal', columns: 70 }), /│ x{20} │/, 'the name keeps 20 characters');
+    // "REL [default] plugin + ? DIR claude.ai" wraps onto a second line of the same row.
+    const first = table.findIndex((l) => l.includes('REL [default]'));
+    assert.ok(first > 0 && /^│ +│ +│ +│ DIR claude\.ai/.test(table[first + 1]!), table.join('\n'));
+    assert.match(narrow, /^REL: relayed via Pro-Tool-Call; DIR: direct\./m);
+    assert.doesNotMatch(renderOverview(result, { format: 'plain', compact: true }), /REL|DIR/);
+  });
+
   it('prints plain aligned columns when piped, cutting nothing', () => {
     const out = renderOverview(result, { format: 'plain' });
     assert.doesNotMatch(out, /[│┌…]/);

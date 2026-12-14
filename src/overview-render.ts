@@ -37,19 +37,31 @@ function compactTable(variants: readonly Variant[]): Table {
   };
 }
 
+/** Shorter labels, for a terminal too narrow for the full ones. */
+const SHORT_TYPE: Record<string, string> = { 'MCP server': 'MCP', 'A2A agent': 'A2A', 'A2A agent over MCP': 'A2A/MCP' };
+const shortLabel = (s: string): string => s.replace(/via PTC/g, 'REL').replace(/direct: /g, 'DIR ');
+function shorten(table: Table): Table {
+  const labelled = new Set(table.headers.flatMap((h, i) => (i >= 3 ? [i] : [])));
+  return { ...table, rows: table.rows.map((r) => r.map((c, i) => (i === 1 ? (SHORT_TYPE[c] ?? c) : labelled.has(i) ? shortLabel(c) : c))) };
+}
+
 const width = (s: string): number => [...s].length;
 const cut = (s: string, max: number): string => (width(s) <= max ? s : `${[...s].slice(0, Math.max(0, max - 1)).join('')}…`);
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - width(s)));
 
-/** Column widths that fit `columns`: the widest shrinkable column gives way first, down to 8. */
-function fit(table: Table, columns: number, border: boolean): number[] {
-  const widths = table.headers.map((h, i) => Math.max(width(h), ...table.rows.map((r) => width(r[i]!))));
-  const overhead = border ? 3 * widths.length + 1 : 2 * (widths.length - 1);
-  const shrinkable = (i: number): boolean => i !== 2;
-  while (widths.reduce((a, b) => a + b, 0) + overhead > columns) {
+const naturalWidths = (table: Table): number[] => table.headers.map((h, i) => Math.max(width(h), ...table.rows.map((r) => width(r[i]!))));
+const overhead = (table: Table): number => 3 * table.headers.length + 1;
+/** The narrowest a column gets: the name keeps 20 characters, Location its own width, the others 8. */
+const MIN_NAME = 20;
+
+/** Column widths that fit `columns`: the widest column gives way first, down to its minimum. */
+function fit(table: Table, columns: number): number[] {
+  const widths = naturalWidths(table);
+  const min = (i: number): number => (i === 0 ? Math.min(MIN_NAME, widths[0]!) : i === 2 ? widths[2]! : 8);
+  while (widths.reduce((a, b) => a + b, 0) + overhead(table) > columns) {
     let widest = -1;
     widths.forEach((w, i) => {
-      if (shrinkable(i) && w > 8 && (widest < 0 || w > widths[widest]!)) widest = i;
+      if (w > min(i) && (widest < 0 || w > widths[widest]!)) widest = i;
     });
     if (widest < 0) break;
     widths[widest]!--;
@@ -57,9 +69,23 @@ function fit(table: Table, columns: number, border: boolean): number[] {
   return widths;
 }
 
+/** A cell as at most `lines` lines of `max` characters, broken at spaces where it can; the last cut with `…`. */
+function wrap(s: string, max: number, lines = 3): string[] {
+  const out: string[] = [];
+  let rest = [...s];
+  while (rest.length > max && out.length < lines - 1) {
+    const space = rest.lastIndexOf(' ', max);
+    const at = space > 0 ? space : max;
+    out.push(rest.slice(0, at).join(''));
+    rest = rest.slice(space > 0 ? at + 1 : at);
+  }
+  out.push(cut(rest.join(''), max));
+  return out;
+}
+
 const COLOURS: Array<[RegExp, string]> = [
   [/⚠/, '33'],
-  [/^(on|via PTC|direct)/, '32'],
+  [/^(on|via PTC|direct|REL|DIR)/, '32'],
   [/^standby/, '36'],
   [/^(off|—|\?)/, '2'],
 ];
@@ -68,24 +94,34 @@ const colour = (text: string, cell: string): string => {
   return code ? `\u001b[${code}m${text}\u001b[0m` : text;
 };
 
-/** For a terminal: borders, sized to `columns`, long cells cut with `…`; coloured when `colour` is set. */
-function boxed(table: Table, columns: number, useColour: boolean): string {
-  const widths = fit(table, columns, true);
+/**
+ * For a terminal: borders, sized to `columns`. Too narrow for the full labels, it uses short ones (REL, DIR, MCP, A2A);
+ * a cell still too long wraps onto up to three lines. Coloured when `colour` is set.
+ */
+function boxed(full: Table, columns: number, useColour: boolean): { text: string; short: boolean } {
+  const short = naturalWidths(full).reduce((a, b) => a + b, 0) + overhead(full) > columns;
+  const table = short ? shorten(full) : full;
+  const widths = fit(table, columns);
   const rule = (l: string, m: string, r: string): string => `${l}${widths.map((w) => '─'.repeat(w + 2)).join(m)}${r}`;
-  const line = (cells: string[], header = false): string =>
-    `│${cells
-      .map((c, i) => {
-        const text = pad(cut(c, widths[i]!), widths[i]!);
-        return ` ${useColour && !header && i >= 3 ? colour(text, c) : text} `;
-      })
-      .join('│')}│`;
-  const out = [rule('┌', '┬', '┐'), line(table.headers, true), rule('├', '┼', '┤')];
+  const row = (cells: string[], header = false): string[] => {
+    const wrapped = cells.map((c, i) => wrap(c, widths[i]!));
+    const height = Math.max(...wrapped.map((w) => w.length));
+    return Array.from({ length: height }, (_, n) =>
+      `│${wrapped
+        .map((lines, i) => {
+          const text = pad(lines[n] ?? '', widths[i]!);
+          return ` ${useColour && !header && i >= 3 ? colour(text, cells[i]!) : text} `;
+        })
+        .join('│')}│`,
+    );
+  };
+  const out = [rule('┌', '┬', '┐'), ...row(table.headers, true), rule('├', '┼', '┤')];
   table.rows.forEach((r, i) => {
     if (table.breaks.has(i)) out.push(rule('├', '┼', '┤'));
-    out.push(line(r));
+    out.push(...row(r));
   });
   out.push(rule('└', '┴', '┘'));
-  return out.join('\n');
+  return { text: out.join('\n'), short };
 }
 
 /** For pipes: aligned columns, nothing cut, no borders, so grep and less work on it. */
@@ -103,10 +139,12 @@ export type OverviewFormat = 'terminal' | 'plain' | 'markdown';
 
 export function renderOverview(overview: Overview, options: { compact?: boolean; format: OverviewFormat; columns?: number; colour?: boolean }): string {
   const table = options.compact ? compactTable(overview.variants) : fullTable(overview.variants);
+  const terminal = table.rows.length && options.format === 'terminal' ? boxed(table, options.columns ?? 120, options.colour ?? false) : undefined;
   const body = !table.rows.length
     ? "No integrations found in Claude Code's, Claude Desktop's or Pro-Tool-Call's files."
-    : options.format === 'markdown' ? markdown(table) : options.format === 'terminal' ? boxed(table, options.columns ?? 120, options.colour ?? false) : plain(table);
+    : terminal ? terminal.text : options.format === 'markdown' ? markdown(table) : plain(table);
   const notes = [
+    ...(terminal?.short ? ['REL: relayed via Pro-Tool-Call; DIR: direct. A wider window shows the full labels.'] : []),
     ...(overview.project ? [`Claude Code: for ${oneLine(overview.project, 300)}.`] : []),
     'States: on, off, standby (Pro-Tool-Call loads nothing while the claude.ai connectors are used), ? (not known from the files), — (not in that client).',
     ...overview.notes,

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `ptc overview` on a narrow terminal uses short labels (`REL` for relayed via Pro-Tool-Call, `DIR` for direct, `MCP`, `A2A`, `A2A/MCP`) and wraps long cells onto up to three lines instead of cutting them; the name keeps at least 20 characters.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
