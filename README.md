@@ -299,7 +299,10 @@ startup), has gone missing, or would leave the running environment with nothing 
 names is gone), the integrations stay as they were and the log says why; the next save is picked up. A file created
 while it runs (`ptc init`) is loaded too. Calls already running finish on the integrations they started on, for up to
 the ask or request timeout. Sign-ins, conversations, cached tool lists and added sites are on disk, so they carry over;
-connections and local servers start again. Environment variables (`PTC_ENV`, `PTC_PROFILES` and the rest) and the
+connections and local servers start again; resource subscriptions are renewed. A save that changes nothing (a `touch`,
+a sync tool) is noticed and ignored. The file's folder is watched with the system's file events, so an idle server
+doesn't wake up to check; where that isn't possible (a symbolic link, no folder yet), the file is checked every 5
+seconds. Environment variables (`PTC_ENV`, `PTC_PROFILES` and the rest) and the
 server's instructions stay as they were at the start; the instructions tell the model that `list_agents` shows the
 current integrations. The file's own settings (`logPayloads`, `terminalClients`) follow it.
 

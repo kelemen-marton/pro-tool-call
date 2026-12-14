@@ -323,6 +323,7 @@ async function main(argv: string[]): Promise<void> {
         first: serve(profiles, config, await fingerprintOf(config.profilesFile)),
         standby,
         drainMs: Math.max(config.askTimeoutMs, config.requestTimeoutMs) + 5_000,
+        fingerprint: () => fingerprintOf(envConfig.profilesFile),
         // A reading that can't be served throws, and the integrations stay as they are.
         read: async () => {
           const file = envConfig.profilesFile;
@@ -368,13 +369,18 @@ async function main(argv: string[]): Promise<void> {
         updateRecord({ standby: on });
         log(on ? 'Standing by for the claude.ai connectors (connector mode show): the integrations are hidden.' : 'The connector mode changed: the integrations are back.');
       });
-      watchConnectorsMode((mode) => standby.set(mode === 'show'));
-      // Edits to the profile file are served without a restart, once they can be read and checked.
-      watchProfileFile(envConfig.profilesFile, () => void live.reload());
+      const watchers = [
+        watchConnectorsMode((mode) => standby.set(mode === 'show')),
+        // Edits to the profile file are served without a restart, once they can be read and checked.
+        watchProfileFile(envConfig.profilesFile, () => void live.reload()),
+      ];
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
-      process.stdin.once('end', () => void server.close().then(() => live.close()).catch(() => undefined));
+      process.stdin.once('end', () => {
+        for (const stop of watchers) stop();
+        void server.close().then(() => live.close()).catch(() => undefined);
+      });
       const loaded = [...served.integrations.keys()];
       log(
         `${APP_NAME} ${VERSION} ready on stdio with integrations: ${loaded.join(', ') || 'none'}` +

@@ -9,9 +9,16 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ElicitRequestSchema, ToolListChangedNotificationSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ElicitRequestSchema,
+  ResourceListChangedNotificationSchema,
+  SubscribeRequestSchema,
+  ToolListChangedNotificationSchema,
+  UnsubscribeRequestSchema,
+  type CallToolResult,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { LiveServer, watchProfileFile, type Served } from '../src/live.ts';
+import { LIST_CHANGED_SETTLE_MS, LiveServer, watchProfileFile, type Served } from '../src/live.ts';
 import { Standby } from '../src/standby.ts';
 
 const until = async (check: () => boolean | Promise<boolean>, what: string): Promise<void> => {
@@ -189,22 +196,130 @@ describe('live profile reload', () => {
     }
   });
 
-  it('reloads once after several quick writes', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ptc-live-'));
-    dirs.push(dir);
-    const file = join(dir, 'integrations.json');
-    let calls = 0;
-    const stop = watchProfileFile(file, () => calls++, { intervalMs: 20, settleMs: 200 });
-    try {
-      for (let i = 0; i < 3; i++) {
-        await writeFile(file, `{"n": ${i}}`);
-        await new Promise((r) => setTimeout(r, 40));
-      }
-      await until(() => calls > 0, 'a reload');
-      await new Promise((r) => setTimeout(r, 300));
-      assert.equal(calls, 1);
-    } finally {
-      stop();
-    }
+  it('closes a generation a reload was starting when the client went away, instead of serving it', async () => {
+    const closed: string[] = [];
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    const live = new LiveServer({
+      instructions: '',
+      first: generation('one', ['a'], { closed }),
+      read: async () => (await gate, generation('two', ['b'], { closed })),
+      standby: new Standby(),
+      drainMs: 1_000,
+    });
+    const { client } = await connect(live);
+    await client.listTools();
+    const reloading = live.reload();
+    await client.close();
+    await until(() => closed.includes('one'), 'the first generation to close');
+    go();
+    assert.equal(await reloading, 'not connected');
+    await until(() => closed.includes('two'), 'the late generation to close');
   });
+
+  it('reads and checks nothing when the file is as served', async () => {
+    let reads = 0;
+    let fingerprint = 'one';
+    const live = new LiveServer({
+      instructions: '',
+      first: generation('one', ['a']),
+      read: async () => (reads++, generation(fingerprint, ['a'])),
+      fingerprint: async () => fingerprint,
+      standby: new Standby(),
+      drainMs: 1_000,
+    });
+    const { client } = await connect(live);
+    await client.listTools();
+    assert.equal(await live.reload(), 'unchanged');
+    assert.equal(reads, 0);
+    fingerprint = 'two';
+    assert.equal(await live.reload(), 'reloaded');
+    assert.equal(reads, 1);
+    await client.close();
+  });
+
+  it('tells the client once of a reload and the lists that follow it, and only of the lists offered', async () => {
+    const late = (served: Served): Served => ({
+      ...served,
+      create: (standby) => {
+        const server = served.create(standby);
+        // A site's list arriving just after the switch.
+        setTimeout(() => server.registerTool('late', { description: 'late' }, async () => ({ content: [] })), 50);
+        return server;
+      },
+    });
+    const live = new LiveServer({ instructions: '', first: generation('one', ['a']), read: async () => late(generation('two', ['b'])), standby: new Standby(), drainMs: 1_000 });
+    const { client, changed } = await connect(live);
+    let resources = 0;
+    client.setNotificationHandler(ResourceListChangedNotificationSchema, () => void resources++);
+    await client.listTools();
+    const before = changed();
+    assert.equal(await live.reload(), 'reloaded');
+    await until(() => changed() > before, 'tools/list_changed');
+    await new Promise((r) => setTimeout(r, LIST_CHANGED_SETTLE_MS * 2));
+    assert.equal(changed() - before, 1);
+    assert.equal(resources, 0);
+    assert.ok((await client.listTools()).tools.some((t) => t.name === 'late'));
+    await client.close();
+  });
+
+  it('gives the client no internals when the integrations could not start', async () => {
+    const broken: Served = {
+      fingerprint: 'broken',
+      names: [],
+      create: () => {
+        throw new Error('cannot read /home/someone/secret.json');
+      },
+    };
+    const live = new LiveServer({ instructions: '', first: broken, read: async () => broken, standby: new Standby(), drainMs: 1_000 });
+    const { client } = await connect(live);
+    await assert.rejects(client.listTools(), (err: Error) => /could not start its integrations; its log says why/.test(err.message) && !/secret/.test(err.message));
+    await client.close();
+  });
+
+  it('renews the resource subscriptions on a new generation', async () => {
+    const subscribed: string[] = [];
+    const withResources = (fingerprint: string): Served => ({
+      fingerprint,
+      names: ['r'],
+      create: () => {
+        const server = new McpServer({ name: fingerprint, version: '0' }, { capabilities: { resources: { subscribe: true } } });
+        server.registerResource('doc', 'doc://one', {}, async () => ({ contents: [{ uri: 'doc://one', text: fingerprint }] }));
+        server.server.setRequestHandler(SubscribeRequestSchema, async (r) => (subscribed.push(`${fingerprint} ${r.params.uri}`), {}));
+        server.server.setRequestHandler(UnsubscribeRequestSchema, async () => ({}));
+        return server;
+      },
+    });
+    let n = 0;
+    const live = new LiveServer({ instructions: '', first: withResources('g0'), read: async () => withResources(`g${++n}`), standby: new Standby(), drainMs: 1_000 });
+    const { client } = await connect(live);
+    await client.subscribeResource({ uri: 'doc://one' });
+    assert.equal(await live.reload(), 'reloaded');
+    assert.deepEqual(subscribed, ['g0 doc://one', 'g1 doc://one']);
+    await client.unsubscribeResource({ uri: 'doc://one' });
+    assert.equal(await live.reload(), 'reloaded');
+    assert.deepEqual(subscribed, ['g0 doc://one', 'g1 doc://one']);
+    await client.close();
+  });
+
+  for (const [how, options] of [['file events', {}], ['polling', { events: false, pollMs: 20 }]] as const) {
+    it(`reloads once after several quick writes (${how})`, async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'ptc-live-'));
+      dirs.push(dir);
+      const file = join(dir, 'integrations.json');
+      let calls = 0;
+      const stop = watchProfileFile(file, () => calls++, { ...options, settleMs: 200 });
+      try {
+        for (let i = 0; i < 3; i++) {
+          await writeFile(file, `{"n": ${i}}`);
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        await until(() => calls > 0, 'a reload');
+        await new Promise((r) => setTimeout(r, 300));
+        assert.equal(calls, 1);
+      } finally {
+        stop();
+      }
+    });
+  }
 });

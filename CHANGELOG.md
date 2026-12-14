@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Edits to the profile file apply while Pro-Tool-Call runs. It watches the file, reads and checks it after a change, builds the new integrations in full, and switches to them in one step, telling the client the lists changed. A file that can't be read or checked, or that would leave the running environment with nothing to load, leaves the integrations as they were, with the reason in the log. Calls already running finish on the integrations they started on. Sign-ins, conversations, cached tool lists and added sites carry over; connections and local servers start again. The client now talks to a front server whose capabilities cover every integration, so a reload can add ones that relay resources or prompts.
+- Edits to the profile file apply while Pro-Tool-Call runs. It watches the file, reads and checks it after a change, builds the new integrations in full, and switches to them in one step, telling the client the lists changed. A file that can't be read or checked, or that would leave the running environment with nothing to load, leaves the integrations as they were, with the reason in the log. Calls already running finish on the integrations they started on. Sign-ins, conversations, cached tool lists and added sites carry over; connections and local servers start again. The client now talks to a front server whose capabilities cover every integration, so a reload can add ones that relay resources or prompts. Resource subscriptions are renewed on the new integrations, the list changes of a reload and of the sites listed after it reach the client as one notice, a save that changes nothing is ignored before anything is read, and a reload still starting when the client disconnects is closed instead of served. The profile file and `claude-connectors.json` are watched through their folder's file events, so an idle server no longer wakes up to check them; where that isn't possible (a symbolic link, no folder yet) they are checked every 5 seconds.
 
 ### Changed
 
@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Memory: each tool call to a plain-mode site left its abort signal, and what that held (the site's connection), in memory for as long as the client's request lived, about 5 KiB per call; after a profile reload this kept every earlier set of integrations from being freed. Calls now release their signal when they finish.
+- When the integrations can't start, the client is told so in one line, with the details in the log, instead of the raw error.
 - Tool descriptions: `list_agent_tasks` and `forget_agent_conversation` no longer say their `agent` parameter defaults to the default agent (leaving it out means all agents), and their `site` reads as a filter. `list_agents` is annotated as reaching the network, and `cancel_agent_task` as destructive and idempotent; `remove_site` as idempotent. Descriptions name the ask timeout in seconds, are shorter where they repeated the schema, and a forwarded tool's provenance label is shorter. Integration descriptions without a final period no longer run into the next sentence in the server instructions.
 - The README and SECURITY.md match the live standby and profile reloading, list every command and profile field, and fix the `terminalClients` example (`cursor-agent`, not `cursor-integration`).
 
