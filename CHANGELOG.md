@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Standby follows the connector mode live: running servers watch `claude-connectors.json` and, within about a second, hide their integrations' tools (and relayed resources and prompts) for `show` and bring them back for `hide` or `keep`, telling the client the tool list changed. No restart, so open sessions keep their history. Standby only hides: nothing is unloaded, and the profile file, added sites, sign-ins and cached tool lists are not touched. Tools that arrive while standing by start hidden, a hidden tool can't be called, and sites are listed only once the tools are shown. The run record, the overview and the `connectors` prompt follow the switch.
+
 ### Fixed
 
 - `claude-connectors status --json` and `list --json` write their JSON to stdout, without the log prefix, so scripts can read it.

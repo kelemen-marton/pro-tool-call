@@ -448,7 +448,8 @@ export class RelayRouter {
   /** A forwarded prompt by the client's name, listing again once if it isn't known yet. */
   async #prompt(name: string): Promise<ExposedPrompt> {
     const exposed = this.#prompts.get(name) ?? (await this.#listPrompts()).get(name);
-    if (!exposed) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${oneLine(name, 130)}`);
+    // A prompt listed earlier is gone with its integration (standby).
+    if (!exposed || this.#deps.servers.get(exposed.agent.profile.name) !== exposed.agent) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${oneLine(name, 130)}`);
     return exposed;
   }
 

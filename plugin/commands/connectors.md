@@ -6,7 +6,7 @@ argument-hint: hide | show | keep | status
 Switch between Pro-Tool-Call and the connectors of the user's claude.ai account. Mode: `$ARGUMENTS` (`status` if empty).
 
 - `hide`: Pro-Tool-Call's integrations only. Every claude.ai connector is switched off.
-- `show`: the claude.ai connectors only. Pro-Tool-Call stays enabled but on standby: it loads no integrations.
+- `show`: the claude.ai connectors only. Pro-Tool-Call stays enabled but on standby: its integrations are hidden.
 - `keep`: both.
 - `status`: report, change nothing.
 
@@ -45,8 +45,9 @@ Two places hold the setting, and the overview shows the result. Do the parts tha
 
 Then report in a few lines what changed, naming the connectors. Include that:
 - the account switches also apply to claude.ai chats and to the user's other sessions;
-- the new mode applies to sessions started from now on (Pro-Tool-Call's integrations, and Claude Code's settings),
-  while this one keeps the tools it loaded.
+- Pro-Tool-Call follows the new mode within a few seconds, in this session and the user's other open ones (from
+  version 0.13; older running servers at their next start); Claude Code's settings apply to terminal sessions started
+  from now on.
 
 If a switch fails or is declined, run part 2 only with the ids that did switch, and say which didn't. If the user
 declines the whole change, run nothing: the mode stays as it was.

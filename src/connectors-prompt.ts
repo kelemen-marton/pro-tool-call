@@ -19,7 +19,7 @@ type Choice = (typeof MODES)[number];
 
 const MEANING: Record<ConnectorsMode, string> = {
   hide: `${DISPLAY_NAME}'s integrations, not the claude.ai connectors they take over`,
-  show: `the claude.ai connectors, with ${DISPLAY_NAME} on standby (it loads no integrations)`,
+  show: `the claude.ai connectors, with ${DISPLAY_NAME} on standby (its integrations hidden)`,
   keep: `${DISPLAY_NAME}'s integrations and the claude.ai connectors both`,
 };
 
@@ -28,9 +28,10 @@ export async function connectorsPromptText(
   choice: string | undefined,
   profiles: Profiles,
   env: NodeJS.ProcessEnv = process.env,
-  standingBy = false,
+  standingBy: boolean | (() => boolean) = false,
   overview?: () => Promise<string>,
 ): Promise<string> {
+  const standing = typeof standingBy === 'function' ? standingBy() : standingBy;
   const picked = (choice ?? '').trim().toLowerCase() || 'status';
   if (!MODES.includes(picked as Choice)) throw new McpError(ErrorCode.InvalidParams, `mode is one of ${MODES.join(', ')}`);
   const replaced = replacedConnectors(profiles.integrations.values());
@@ -44,9 +45,9 @@ export async function connectorsPromptText(
     await recordConnectors(mode, [], [], env);
     lines.push(`I switched ${DISPLAY_NAME}'s connector mode to ${mode}: ${MEANING[mode]}.`);
     lines.push(
-      (mode === 'show') === standingBy
-        ? 'This already matches what it has loaded.'
-        : 'It takes effect when Pro-Tool-Call starts again: restart Claude Desktop (and start new Claude Code sessions).',
+      (mode === 'show') === standing
+        ? 'This already matches what it shows.'
+        : `${DISPLAY_NAME} switches within a few seconds, in this chat and in the other running sessions: no restart needed.`,
     );
     // Claude Code's settings follow the mode too, where Claude Code is installed.
     if (await stat(claudeConfigDir(env)).then((s) => s.isDirectory(), () => false)) {
@@ -55,7 +56,7 @@ export async function connectorsPromptText(
   }
   if (!replaced.length) {
     lines.push('No integration in the profile names claude.ai connectors it takes over ("replacesConnectors"), so there is nothing to switch by hand.');
-  } else if (mode === 'hide' || (mode === undefined && !standingBy)) {
+  } else if (mode === 'hide' || (mode === undefined && !standing)) {
     lines.push(`In Claude's + menu, switch off these claude.ai connectors, which ${DISPLAY_NAME}'s integrations take over: ${listReplaced(replaced)}. Leave the others as they are.`);
   } else if (mode === 'show') {
     lines.push(`In Claude's + menu, switch these claude.ai connectors back on while ${DISPLAY_NAME} stands by: ${listReplaced(replaced)}.`);
@@ -76,7 +77,7 @@ export async function connectorsPromptText(
 }
 
 /** The prompt, for clients other than Claude Code (whose plugin has `/pro-tool-call:connectors`). */
-export function connectorsPrompt(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, standingBy = false, overview?: () => Promise<string>) {
+export function connectorsPrompt(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, standingBy: boolean | (() => boolean) = false, overview?: () => Promise<string>) {
   return (clientName: () => string | undefined): LocalPrompt => ({
     prompt: {
       name: CONNECTORS_PROMPT,

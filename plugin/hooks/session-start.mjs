@@ -4,7 +4,7 @@
 //
 // The mode is saved in claude-connectors.json in Pro-Tool-Call's config folder by the last hide, show or keep:
 // - hide: Pro-Tool-Call's integrations instead of the claude.ai connectors;
-// - show: the claude.ai connectors, with Pro-Tool-Call on standby (loading no integrations);
+// - show: the claude.ai connectors, with Pro-Tool-Call on standby (its integrations hidden);
 // - keep: both.
 // Before the first of them, ENABLE_CLAUDEAI_MCP_SERVERS in Claude Code's settings tells: false is hide, another
 // value keep, and none no mode yet.
@@ -50,7 +50,7 @@ export async function currentMode(env = process.env) {
 
 const MESSAGES = {
   hide: `Pro-Tool-Call's integrations are on and the claude.ai connectors are switched off (mode hide). ${COMMAND} show or keep turns them back on.`,
-  show: `The claude.ai connectors are on and Pro-Tool-Call is on standby, loading no integrations (mode show). ${COMMAND} hide switches back.`,
+  show: `The claude.ai connectors are on and Pro-Tool-Call is on standby, its integrations hidden (mode show). ${COMMAND} hide switches back.`,
   keep: `Pro-Tool-Call's integrations and the claude.ai connectors are both on (mode keep). ${COMMAND} hide keeps only Pro-Tool-Call.`,
   none: `Pro-Tool-Call's integrations and the claude.ai connectors may both be on (no mode chosen yet). ${COMMAND} hide keeps only Pro-Tool-Call; show or keep picks the others.`,
 };

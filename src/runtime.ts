@@ -57,14 +57,15 @@ async function writeRecord(file: string, record: RunRecord): Promise<void> {
 }
 
 /**
- * Writes this process's record and returns a function that adds the client's name once it is known. The record is
+ * Writes this process's record and returns a function that updates it: the client's name once it is known, and
+ * standby as the connector mode switches it. The record is
  * removed when the process exits. Failures are only reported: the server runs without a record.
  */
 export async function recordRun(
   record: Omit<RunRecord, 'pid' | 'startedAt'>,
   env: NodeJS.ProcessEnv = process.env,
   onError: (message: string) => void = () => undefined,
-): Promise<(client: string | undefined) => void> {
+): Promise<(update: { client?: string | undefined; standby?: boolean }) => void> {
   const dir = runDir(env);
   const file = join(dir, `${process.pid}.json`);
   let current: RunRecord = { ...record, pid: process.pid, startedAt: Date.now() };
@@ -76,11 +77,14 @@ export async function recordRun(
     onError(`could not record this server for "overview": ${err instanceof Error ? err.message : String(err)}`);
     return () => undefined;
   }
-  return (client) => {
+  let writing = Promise.resolve();
+  return ({ client, standby }) => {
     const name = cleanName(client);
-    if (!name || name === current.client) return;
-    current = { ...current, client: name };
-    writeRecord(file, current).catch(() => undefined);
+    const next = { ...current, ...(name ? { client: name } : {}), ...(standby !== undefined ? { standby } : {}) };
+    if (next.client === current.client && next.standby === current.standby) return;
+    current = next;
+    // One at a time, so the last update is the one that stays.
+    writing = writing.then(() => writeRecord(file, next)).catch(() => undefined);
   };
 }
 

@@ -60,10 +60,10 @@ describe('claude-connectors', () => {
     await writeSettings({ env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, enabledPlugins: { 'pro-tool-call@pro-tool-call': false } });
     const out = await claudeConnectorsCommand(['show'], env);
     assert.deepEqual(await readSettings(), { enabledPlugins: { 'pro-tool-call@pro-tool-call': true } });
-    assert.match(out, /^Mode: show \(the claude.ai connectors; Pro-Tool-Call on standby, loading no integrations\)/);
+    assert.match(out, /^Mode: show \(the claude.ai connectors; Pro-Tool-Call on standby, its integrations hidden\)/);
     assert.match(out, /connectors in new Claude Code sessions in a terminal: shown/);
     assert.match(out, /pro-tool-call@pro-tool-call: enabled/);
-    assert.match(out, /sessions already open keep what they loaded/);
+    assert.match(out, /servers switch within a few seconds .*Claude Code's setting applies to sessions started from now on/);
     assert.equal(await connectorsMode(env), 'show');
   });
 
@@ -142,7 +142,7 @@ describe('claude-connectors', () => {
     assert.deepEqual(JSON.parse(await claudeConnectorsCommand(['status', '--json'], env)).turnedOff, ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b']);
     assert.match(await claudeConnectorsCommand(['status'], env), /switched off by \/pro-tool-call:connectors hide \(ids\): 2b7f5fca-b031-4c13-82b8-065ce12a663f, 638b5c5e-8f3c-42dc-b5a1-12f2592f922b/);
     // Already hidden: only the record changes.
-    assert.match(await claudeConnectorsCommand(['hide', '--turned-off', 'dc82cba9-1a8d-484e-8f9b-df60fd17cae7'], env), /Sessions started from now on use this/);
+    assert.match(await claudeConnectorsCommand(['hide', '--turned-off', 'dc82cba9-1a8d-484e-8f9b-df60fd17cae7'], env), /servers switch within a few seconds/);
     assert.match(await claudeConnectorsCommand(['hide'], env), /Nothing to change/);
     await claudeConnectorsCommand(['keep', '--turned-on', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b', 'dc82cba9-1a8d-484e-8f9b-df60fd17cae7'], env);
     assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'keep', turnedOff: ['2b7f5fca-b031-4c13-82b8-065ce12a663f'] });
@@ -174,7 +174,7 @@ describe('plugin SessionStart hook', () => {
   it('has Claude offer hide once in keep, show, or before any mode, and change nothing on a no', async () => {
     for (const [mode, message] of [
       ['keep', /both on \(mode keep\)/],
-      ['show', /Pro-Tool-Call is on standby, loading no integrations \(mode show\)/],
+      ['show', /Pro-Tool-Call is on standby, its integrations hidden \(mode show\)/],
     ] as const) {
       await record({ mode, turnedOff: [] });
       const output = await hook.sessionStartOutput(env);
