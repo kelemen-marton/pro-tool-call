@@ -10,7 +10,7 @@ import { copyFile, open, rename } from 'node:fs/promises';
 import { checkEnvironments } from './activation.ts';
 import { numberedCandidates, pickConnectors, type Candidate } from './connector-candidates.ts';
 import { localServersRefused, type OwnershipDeps } from './local.ts';
-import { checkLocalServers, integrationsKey, parseProfiles, readProfileFile, realOwnership } from './profiles.ts';
+import { ALL_ENVIRONMENT, checkLocalServers, integrationsKey, parseProfiles, readProfileFile, realOwnership } from './profiles.ts';
 
 type Json = Record<string, unknown>;
 
@@ -196,6 +196,28 @@ export function setReplacedConnectors(raw: Json, agent: string, connectors: stri
   return { raw: { ...raw, [key]: { ...agents, [agent]: { ...rest, replacesConnectors: names } } }, what: `${key}.${agent}.replacesConnectors`, before, after: names };
 }
 
+/**
+ * `environments use "<Claude environment>" <environment>` (or `--clear`, with `environment` undefined): the profile's
+ * `claudeEnvironments` entry for a Claude Desktop saved environment. The environment must be one the profile defines,
+ * or `all`.
+ */
+export function setClaudeEnvironment(raw: Json, claude: string, environment: string | undefined): ProfileChange {
+  const entries = isObject(raw.claudeEnvironments) ? raw.claudeEnvironments : {};
+  const before = Object.hasOwn(entries, claude) ? entries[claude] : undefined;
+  const what = `claudeEnvironments["${claude}"]`;
+  if (environment === undefined) {
+    if (before === undefined) throw new Error(`The profile has no claudeEnvironments entry for "${claude}"`);
+    const { [claude]: _removed, ...rest } = entries;
+    const { claudeEnvironments: _all, ...others } = raw;
+    return { raw: Object.keys(rest).length ? { ...raw, claudeEnvironments: rest } : others, what, before, after: undefined };
+  }
+  const defined = Object.keys(isObject(raw.environments) ? raw.environments : {});
+  if (environment !== ALL_ENVIRONMENT && !defined.includes(environment)) {
+    throw new Error(`The profile has no environment ${environment}. Its environments: ${[...defined, ALL_ENVIRONMENT].join(', ')}`);
+  }
+  return { raw: { ...raw, claudeEnvironments: { ...entries, [claude]: environment } }, what, before, after: environment };
+}
+
 /** Adds `agent` to an environment's selectors, unless it is there already. */
 function withSelector(select: string, agent: string): string {
   const selectors = select
@@ -248,7 +270,7 @@ export function describeChange(file: string, change: ProfileChange): string {
   return [
     `In ${file}, ${change.what}:`,
     change.before === undefined ? '  (new)' : `  before:\n${show(change.before)}`,
-    `  after:\n${show(change.after)}`,
+    change.after === undefined ? '  after: (removed)' : `  after:\n${show(change.after)}`,
   ].join('\n');
 }
 

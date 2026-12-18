@@ -12,6 +12,7 @@ import { rmSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
+import { CHOSEN_BY, type ChosenBy } from './activation.ts';
 import { configDir, setting } from './config.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 
@@ -32,7 +33,24 @@ export interface RunRecord {
   disabled?: string;
   /** Milliseconds since the epoch. */
   startedAt: number;
+  /** The Claude session it serves (`CLAUDE_CODE_HOST_SESSION_ID`), when it says. */
+  session?: string;
+  /** What chose the environment (activation.ts). */
+  chosenBy?: ChosenBy;
+  /** `PTC_ENV` as it reached the server: a name only. */
+  incomingEnv?: string;
+  /** `PTC_DEFAULT_ENV`, the Environment option: a name only. */
+  defaultEnv?: string;
+  /** The Claude Desktop saved environment the session was started from, by name. */
+  claudeEnvironment?: string;
+  /** Environment names that match nothing, and a choice that overrides a different `PTC_ENV`. */
+  warnings?: string[];
 }
+
+/** The fields of a record that follow the environment as it is chosen again. */
+export type EnvironmentFields = Pick<RunRecord, 'environment' | 'disabled' | 'chosenBy' | 'incomingEnv' | 'defaultEnv' | 'claudeEnvironment' | 'warnings'>;
+const ENVIRONMENT_FIELDS = ['environment', 'disabled', 'chosenBy', 'incomingEnv', 'defaultEnv', 'claudeEnvironment', 'warnings'] as const;
+const MAX_WARNINGS = 10;
 
 const MAX_RECORDS = 100;
 const MAX_RECORD_BYTES = 16 * 1024;
@@ -65,7 +83,7 @@ export async function recordRun(
   record: Omit<RunRecord, 'pid' | 'startedAt'>,
   env: NodeJS.ProcessEnv = process.env,
   onError: (message: string) => void = () => undefined,
-): Promise<(update: { client?: string | undefined; standby?: boolean }) => Promise<void>> {
+): Promise<(update: { client?: string | undefined; standby?: boolean; environment?: EnvironmentFields }) => Promise<void>> {
   const dir = runDir(env);
   const file = join(dir, `${process.pid}.json`);
   let current: RunRecord = { ...record, pid: process.pid, startedAt: Date.now() };
@@ -78,10 +96,14 @@ export async function recordRun(
     return () => Promise.resolve();
   }
   let writing = Promise.resolve();
-  return ({ client, standby }) => {
+  return ({ client, standby, environment }) => {
     const name = cleanName(client);
-    const next = { ...current, ...(name ? { client: name } : {}), ...(standby !== undefined ? { standby } : {}) };
-    if (next.client === current.client && next.standby === current.standby) return writing;
+    const next: RunRecord = { ...current, ...(name ? { client: name } : {}), ...(standby !== undefined ? { standby } : {}) };
+    if (environment) {
+      for (const key of ENVIRONMENT_FIELDS) delete next[key];
+      Object.assign(next, environment);
+    }
+    if (JSON.stringify(next) === JSON.stringify(current)) return writing;
     current = next;
     // One at a time, so the last update is the one that stays.
     writing = writing.then(() => writeRecord(file, next)).catch(() => undefined);
@@ -108,6 +130,12 @@ function parseRecord(value: unknown, pid: number): RunRecord | undefined {
   const client = cleanName(v['client']);
   const environment = cleanName(v['environment'], 64);
   const disabled = cleanName(v['disabled'], 300);
+  const session = cleanName(v['session']);
+  const chosenBy = CHOSEN_BY.find((c) => c === v['chosenBy']);
+  const incomingEnv = cleanName(v['incomingEnv'], 64);
+  const defaultEnv = cleanName(v['defaultEnv'], 64);
+  const claudeEnvironment = cleanName(v['claudeEnvironment'], 200);
+  const warnings = Array.isArray(v['warnings']) ? v['warnings'].slice(0, MAX_WARNINGS).map((w) => cleanName(w, 600)).filter((w): w is string => w !== undefined) : [];
   return {
     pid,
     installation,
@@ -117,6 +145,27 @@ function parseRecord(value: unknown, pid: number): RunRecord | undefined {
     ...(client ? { client } : {}),
     ...(environment ? { environment } : {}),
     ...(disabled ? { disabled } : {}),
+    ...(session ? { session } : {}),
+    ...(chosenBy ? { chosenBy } : {}),
+    ...(incomingEnv ? { incomingEnv } : {}),
+    ...(defaultEnv ? { defaultEnv } : {}),
+    ...(claudeEnvironment ? { claudeEnvironment } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+/** A record's environment fields from an activation: names only, bounded. */
+export function environmentFields(activation: { environment?: string; disabled?: string; choice?: { chosenBy: ChosenBy; incoming?: string; defaultOption?: string; claudeEnvironment?: string; warnings: string[] } }): EnvironmentFields {
+  const c = activation.choice;
+  const warnings = (c?.warnings ?? []).slice(0, MAX_WARNINGS).map((w) => w.slice(0, 600));
+  return {
+    ...(activation.environment ? { environment: activation.environment } : {}),
+    ...(activation.disabled ? { disabled: activation.disabled.slice(0, 300) } : {}),
+    ...(c ? { chosenBy: c.chosenBy } : {}),
+    ...(c?.incoming ? { incomingEnv: c.incoming.slice(0, 64) } : {}),
+    ...(c?.defaultOption ? { defaultEnv: c.defaultOption.slice(0, 64) } : {}),
+    ...(c?.claudeEnvironment ? { claudeEnvironment: c.claudeEnvironment } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The environment can be chosen per Claude Desktop saved environment and per session, and open sessions switch live. The order is: this session's override, `PTC_ENV`, the profile's new `claudeEnvironments` entry for the saved environment the session was started from (by its name, such as "my-app [local]"), then the Environment option, `default` and everything, as before. The entry stands in for a saved environment that sets no `PTC_ENV`; one that does wins, as the newer choice. The saved environment is read from Claude Desktop's files (tested on macOS; on Windows and Linux in Electron's default folder, untested), only for a session record of the server's own folder; the file holding the saved variables is never read. See `docs/design/environment-overrides.md`.
+- `ptc environments [list]`, `ptc environments use "<Claude environment>" (<env> | --clear)` (writes `claudeEnvironments`, shown and confirmed like the other profile commands), `ptc environments use --session (<env> | --clear)` (this session only, kept in the config folder's `run/sessions/`) and `ptc environments which`; the plugin's `/pro-tool-call:environment <env> | --clear | which` runs them for the current session. No MCP tool switches environments: that stays the user's action.
+- Warnings for names that match no environment or saved Claude environment, for a session override that wins over a different `PTC_ENV`, and for a `PTC_ENV` that wins over a different (stale) entry: in the log, the server instructions, at the top of `list_agents`, in the plugin's SessionStart message, and from `ptc environments`, `ptc integrations` and `ptc overview`. The running server's record (`run/<pid>.json`) says what chose its environment, the `PTC_ENV` it got and the saved environment's name.
+- The README's new "What works where" section, and tags in `ptc help`, say which features work with any MCP client and which depend on Claude Code, Claude Desktop, or Claude Desktop's Code tab.
+
 ### Fixed
 
 - An edit to the profile file or `claude-connectors.json` right as Pro-Tool-Call started watching it (at start-up, or after its folder was replaced) could go unnoticed on macOS, whose folder events begin a moment after the watch does. The file is now checked a few times in the first seconds of each watch.

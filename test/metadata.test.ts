@@ -133,11 +133,19 @@ describe('Claude Desktop extension (mcpb/manifest.json)', () => {
 });
 
 describe('plugin marketplace (.claude-plugin/marketplace.json, plugin/)', () => {
-  it('pins the plugin command to this version of the CLI', async () => {
-    const text = await readFile(new URL('../plugin/commands/connectors.md', import.meta.url), 'utf8');
-    const pins = [...text.matchAll(/npx -y pro-tool-call@([^ `]+)/g)].map((m) => m[1]);
-    assert.ok(pins.length >= 4);
-    for (const pin of pins) assert.equal(pin, VERSION);
+  it('pins the plugin commands to this version of the CLI', async () => {
+    for (const [name, least] of [['connectors.md', 4], ['environment.md', 3]] as const) {
+      const text = await readFile(new URL(`../plugin/commands/${name}`, import.meta.url), 'utf8');
+      const pins = [...text.matchAll(/npx -y pro-tool-call@([^ `]+)/g)].map((m) => m[1]);
+      assert.ok(pins.length >= least, name);
+      for (const pin of pins) assert.equal(pin, VERSION, name);
+    }
+  });
+
+  it("has the environment command switch only on the user's own command, and never through a tool", async () => {
+    const text = await readFile(new URL('../plugin/commands/environment.md', import.meta.url), 'utf8');
+    assert.match(text, /\*\*Consent first\.\*\*.*only if the user typed this command themselves/s);
+    assert.match(text, /environments use --session <environment>/);
   });
 
   it('has the plugin command ask before switching, and pass connector ids, never names', async () => {

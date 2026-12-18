@@ -475,12 +475,30 @@ export const ENVIRONMENT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** `PTC_ENV=all` loads every agent and site, even with a default environment, so no profile can define it. */
 export const ALL_ENVIRONMENT = 'all';
 
+/** The longest Claude environment name a profile can map. */
+export const CLAUDE_ENVIRONMENT_MAX = 200;
+
 const FileSchema = z
   .object({
     default: z.string().regex(INTEGRATION_NAME).optional(),
     agents: z.record(z.string(), ProfileSchema),
     /** Named lists of selectors: which agents and sites to load (see activation.ts). */
     environments: z.record(z.string(), EnvironmentSchema).optional(),
+    /**
+     * The environment per Claude Desktop saved environment, by its name as the app shows it: it wins over the
+     * `PTC_ENV` the saved environment sets (see docs/design/environment-overrides.md).
+     */
+    claudeEnvironments: z
+      .record(
+        z.string().trim().min(1).max(CLAUDE_ENVIRONMENT_MAX).refine((k) => !UNSAFE_NAME_CHARS.test(k), 'a Claude environment name is one line of visible text'),
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .refine((v) => v === ALL_ENVIRONMENT || ENVIRONMENT_NAME.test(v), 'an environment name is lowercase letters, digits, - and _, or all'),
+      )
+      .refine((r) => Object.keys(r).length <= 200, 'at most 200 entries')
+      .optional(),
     /**
      * MCP clients that run in a terminal and render no MCP Apps views, matched (case-insensitively, as a
      * part of the name) against the client's `clientInfo.name`. Kept only here: without it, no client counts
@@ -600,6 +618,8 @@ export interface Profiles {
   environmentDescriptions?: Record<string, string>;
   /** The environment each one extends, where it does. */
   environmentParents?: Record<string, string>;
+  /** The environment per Claude Desktop saved environment, by its name (`claudeEnvironments`). */
+  claudeEnvironments?: Record<string, string>;
   /** Why the profile file's local servers were left out, when they were. */
   localServersSkipped?: string;
   /** Clients that render no views, by part of their `clientInfo.name` (the profile file's `terminalClients`). */
@@ -1110,7 +1130,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     }
     (environmentInstances ??= {})[env] = instances;
   }
-  const { terminalClients, logPayloads } = parsed.data;
+  const { terminalClients, logPayloads, claudeEnvironments } = parsed.data;
   return {
     defaultAgent,
     integrations: agents,
@@ -1118,6 +1138,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     ...(environmentInstances ? { environmentInstances } : {}),
     ...(environmentDescriptions ? { environmentDescriptions } : {}),
     ...(environmentParents ? { environmentParents } : {}),
+    ...(claudeEnvironments && Object.keys(claudeEnvironments).length ? { claudeEnvironments } : {}),
     ...(terminalClients ? { terminalClients } : {}),
     ...(logPayloads !== undefined ? { logPayloads } : {}),
   };

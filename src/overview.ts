@@ -305,6 +305,15 @@ export async function collectOverview(
     }
   }
   if (variants.length >= MAX_VARIANTS) notes.push(`Only the first ${MAX_VARIANTS} are shown.`);
+  // How each running server chose its environment, where something is off (names only; see runtime.ts).
+  const warned = new Set<string>();
+  for (const r of records) {
+    for (const warning of r.warnings ?? []) {
+      const note = `Session ${r.session ?? `(process ${r.pid})`}${r.claudeEnvironment ? ` in "${r.claudeEnvironment}"` : ''}: ${oneLine(warning, 300)}.`;
+      if (!warned.has(note) && warned.size < 20) notes.push(note);
+      warned.add(note);
+    }
+  }
   group(variants, replaces);
   return { ...(src.project ? { project: src.project } : {}), variants: sortVariants(variants), notes };
 }
