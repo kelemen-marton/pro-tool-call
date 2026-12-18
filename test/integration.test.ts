@@ -21,7 +21,6 @@ import { QUOTE_TYPE, ROUTING_EXTENSION, startTestAgent, TEST_API_KEY, type TestA
 import { startMcpToolsAgent, TOOL_PREFIX, TOOL_SUFFIX, type McpToolsAgent } from './fixtures/mcp-tools-agent.ts';
 import { startStaticCardServer, type StaticCardServer } from './fixtures/static-card-server.ts';
 
-const SLOW_MS = 1_500;
 const ASK_TIMEOUT_MS = 700;
 
 let agent: TestAgent;
@@ -33,7 +32,7 @@ let logged = '';
 const savedEnv = { ...process.env };
 
 before(async () => {
-  agent = await startTestAgent({ slowMs: SLOW_MS });
+  agent = await startTestAgent();
   credentialsDir = await mkdtemp(join(tmpdir(), 'a2a-integration-'));
   process.env['A2A_BRIDGE_SECRET_TEST'] = TEST_API_KEY;
   process.env['A2A_BRIDGE_SECRET_WRONG'] = 'not-the-key';
@@ -207,7 +206,7 @@ describe('streaming (v1.0, card discovery)', () => {
     const reply = await ask('spec', 'slow please');
     assert.equal(reply.meta('state'), 'working');
     assert.match(reply.text, /still working/);
-    await new Promise((r) => setTimeout(r, SLOW_MS));
+    await agent.finishSlow();
     const later = await call('get_agent_task', { agent: 'spec', taskId: reply.meta('taskId') });
     assert.equal(later.meta('state'), 'completed');
     assert.equal(later.answer, 'Finally done');
@@ -541,7 +540,13 @@ describe('saved conversations', () => {
     for (const agentName of ['spec', 'poll']) {
       const running = await ask(agentName, 'slow one');
       assert.equal(running.meta('state'), 'working', agentName);
-      const done = await call('get_agent_task', { agent: agentName, taskId: running.meta('taskId'), wait: true }, patient);
+      // Finish the task only once the wait follows it: re-attached to its stream (spec), or having polled it (poll).
+      const [calls, streams] = [agent.rpcCalls(), agent.streamsOpened()];
+      const waiting = call('get_agent_task', { agent: agentName, taskId: running.meta('taskId'), wait: true }, patient);
+      const following = agentName === 'spec' ? () => agent.streamsOpened() > streams : () => agent.rpcCalls() > calls;
+      while (!following()) await new Promise((r) => setImmediate(r));
+      await agent.finishSlow();
+      const done = await waiting;
       assert.equal(done.answer, 'Finally done', agentName);
       assert.equal(done.meta('state'), 'completed');
     }
