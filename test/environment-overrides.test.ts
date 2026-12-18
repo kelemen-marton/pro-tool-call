@@ -396,7 +396,11 @@ describe('environment overrides: the SessionStart hook', () => {
 });
 
 describe('environment overrides: the running server', () => {
-  it("switches live when this session's override changes, and warns when PTC_ENV wins over the profile's entry", async (t) => {
+  const macos = process.platform === 'darwin';
+  const presets = (name: string) => JSON.stringify({ byAccount: { [ACCOUNT]: { presets: [{ id: PRESET, name }] } } });
+
+  /** A server over stdio for one Claude session, with a profile of three loopback integrations and (on macOS) the app's files. */
+  async function startServer(variables: NodeJS.ProcessEnv) {
     const home = await tempDir('ptc-live-env-');
     const config = join(home, 'pro-tool-call');
     await mkdir(config, { recursive: true });
@@ -410,21 +414,20 @@ describe('environment overrides: the running server', () => {
     const project = join(home, 'project');
     await mkdir(project);
     // os.homedir() follows HOME, so on macOS the app's folder is the fixture's.
-    const macos = process.platform === 'darwin';
+    const appDir = join(home, 'Library', 'Application Support', 'Claude');
     if (macos) {
-      const appDir = join(home, 'Library', 'Application Support', 'Claude');
       await mkdir(join(appDir, 'claude-code-sessions', ACCOUNT, 'f'), { recursive: true });
       await writeFile(join(appDir, 'claude-code-sessions', ACCOUNT, 'f', `${SESSION}.json`), JSON.stringify({ cwd: project, startedFromEnvironmentId: PRESET }));
-      await writeFile(join(appDir, 'ccd-session-presets.json'), JSON.stringify({ byAccount: { [ACCOUNT]: { presets: [{ id: PRESET, name: 'my-app [local]' }] } } }));
+      await writeFile(join(appDir, 'ccd-session-presets.json'), presets('my-app [local]'));
     }
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [fileURLToPath(new URL('../src/index.ts', import.meta.url))],
-      env: { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: home, PTC_ENV: 'work', ...sessionEnv(project) },
+      env: { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: home, ...variables, ...sessionEnv(project) },
       stderr: 'pipe',
     });
-    let log = '';
-    transport.stderr?.on('data', (d) => (log += String(d)));
+    const out = { log: '' };
+    transport.stderr?.on('data', (d) => (out.log += String(d)));
     const client = new Client({ name: 'test', version: '0' });
     await client.connect(transport);
     const until = async (check: () => boolean | Promise<boolean>, what: string): Promise<void> => {
@@ -432,15 +435,19 @@ describe('environment overrides: the running server', () => {
         if (await check()) return;
         await new Promise((r) => setTimeout(r, 10));
       }
-      assert.fail(`timed out waiting for ${what}; log:\n${log}`);
+      assert.fail(`timed out waiting for ${what}; log:\n${out.log}`);
     };
     const connects = async () => (await client.listTools()).tools.map((t) => t.name).filter((n) => n.endsWith('__connect')).sort().join(',');
-    const env = { XDG_CONFIG_HOME: home };
+    return { client, out, until, connects, write, appDir, env: { XDG_CONFIG_HOME: home } };
+  }
+
+  it("switches live when this session's override changes, and warns when PTC_ENV wins over the profile's entry", async (t) => {
+    const { client, out, until, connects, write, env } = await startServer({ PTC_ENV: 'work' });
     try {
       assert.equal(await connects(), 'alpha__connect');
       await writeOverride(SESSION, 'other', env);
       await until(async () => (await connects()) === 'beta__connect', 'the override');
-      assert.match(log, /This session's environment override changed: integrations now beta/);
+      assert.match(out.log, /This session's environment override changed: integrations now beta/);
       const listed = (await client.callTool({ name: 'list_agents', arguments: {} })) as CallToolResult;
       assert.match((listed.content[0] as { text: string }).text, /^Environment warning: PTC_ENV is work; this session's override chooses other\./);
       const record = (await runningServers(env)).find((r) => r.session === SESSION);
@@ -449,9 +456,35 @@ describe('environment overrides: the running server', () => {
       await until(async () => (await connects()) === 'alpha__connect', 'the override removed');
       if (!macos) return t.diagnostic('the Claude environment part runs on macOS only');
       await write({ 'my-app [local]': 'third' });
-      await until(() => /"my-app \[local\]" sets PTC_ENV=work, or the project's settings do, which wins/.test(log), 'the stale entry warning');
-      assert.match(log, /Claude environment: "my-app \[local\]"/);
+      await until(() => /"my-app \[local\]" sets PTC_ENV=work, or the project's settings do, which wins/.test(out.log), 'the stale entry warning');
+      assert.match(out.log, /Claude environment: "my-app \[local\]"/);
       assert.equal(await connects(), 'alpha__connect', 'PTC_ENV still wins');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("switches live when the profile's entry for the session's saved environment changes, or the saved environment is renamed", { skip: !macos && 'Claude Desktop files are read on macOS only' }, async () => {
+    // No PTC_ENV: the plugin's Environment option is the fallback the entry wins over.
+    const { client, out, until, connects, write, appDir, env } = await startServer({ PTC_DEFAULT_ENV: 'work' });
+    const chosenBy = async () => (await runningServers(env)).find((r) => r.session === SESSION)?.chosenBy;
+    try {
+      assert.equal(await connects(), 'alpha__connect');
+      assert.equal(await chosenBy(), 'default option');
+      await write({ 'my-app [local]': 'third' });
+      await until(async () => (await connects()) === 'gamma__connect', 'the new entry');
+      assert.match(out.log, /The profile file changed: integrations now gamma/);
+      await until(async () => (await chosenBy()) === 'claudeEnvironment', 'the record');
+      await write({ 'my-app [local]': 'other' });
+      await until(async () => (await connects()) === 'beta__connect', 'the changed entry');
+      // Renamed in Claude Desktop: the entry no longer matches, so the option applies again.
+      await writeFile(join(appDir, 'ccd-session-presets.json'), presets('my-app [renamed]'));
+      await until(async () => (await connects()) === 'alpha__connect', 'the rename');
+      assert.match(out.log, /Claude Desktop's saved environments changed: integrations now alpha/);
+      await writeFile(join(appDir, 'ccd-session-presets.json'), presets('my-app [local]'));
+      await until(async () => (await connects()) === 'beta__connect', 'the name back');
+      await write();
+      await until(async () => (await connects()) === 'alpha__connect', 'the entry removed');
     } finally {
       await client.close();
     }
