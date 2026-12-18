@@ -28,6 +28,25 @@ describe('MCP server', () => {
     await client.close();
   });
 
+  it('lays each A2A tool description out in sections, with how errors are reported', async () => {
+    const client = await connectClient();
+    for (const tool of (await client.listTools()).tools) {
+      for (const section of ['Parameters', 'Errors:', 'Returns:']) assert.ok(tool.description?.includes(section), `${tool.name}: ${section}`);
+    }
+    const ask = (await client.listTools()).tools.find((t) => t.name === 'ask_agent')!;
+    assert.match(ask.description ?? '', /retried with backoff after a connection failure or HTTP 429, 502, 503 or 504; a message only after 429/);
+    await client.close();
+  });
+
+  it('says how sign-in, sign-out and forwarded MCP tools work, since no tool does them', async () => {
+    const client = await connectClient();
+    assert.match(client.getInstructions() ?? '', /Sign-in needs no tool: .*Signing out is the user's step, outside the chat \(ptc logout \[integration\]\)/s);
+    const listAgents = (await client.listTools()).tools.find((t) => t.name === 'list_agents')!;
+    assert.match(listAgents.description ?? '', /forwarded tools are called directly, as the separate <prefix>__<tool> tools/);
+    assert.match(listAgents.description ?? '', /to sign out, the user runs ptc logout outside the chat/);
+    await client.close();
+  });
+
   it('exposes one ask tool plus get/cancel, each listing the configured agents', async () => {
     const client = await connectClient(
       parseProfiles({ default: 'helper', agents: { rovo: { preset: 'rovo' }, helper: { cardUrl: 'https://helper.example/card', auth: { type: 'none' } } } }),

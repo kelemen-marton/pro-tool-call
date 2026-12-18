@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { activate } from '../src/activation.ts';
-import { loadConfig, profileFileNote, setting } from '../src/config.ts';
+import { configHome, loadConfig, profileFileNote, setting } from '../src/config.ts';
 import { parseProfiles } from '../src/profiles.ts';
 
 // The plugin and the extension pass their options as PTC_DEFAULT_*: Claude Code puts a server's own env over the
@@ -77,5 +77,36 @@ describe('the profile file', () => {
       'Profile file: /d.json (the default). A2A_BRIDGE_PROFILES is ignored: only the option chooses it.',
     );
     assert.equal(profileFileNote({ PTC_PROFILES: '/p.json' }, '/p.json'), 'Profile file: /p.json (from PTC_PROFILES).');
+  });
+});
+
+describe('the config folder (XDG_CONFIG_HOME)', () => {
+  const home = resolve('/home/me');
+  const project = resolve('/home/me/code/repo');
+  const inProject = join(project, '.config');
+  const elsewhere = resolve('/home/me/dotfiles/config');
+
+  it("ignores an XDG_CONFIG_HOME inside the project for the plugin and the extension, and says so", () => {
+    for (const installation of ['plugin', 'extension']) {
+      assert.deepEqual(configHome({ PTC_INSTALLATION: installation, XDG_CONFIG_HOME: inProject }, home, project), { base: join(home, '.config'), ignored: inProject });
+      // CLAUDE_PROJECT_DIR counts as the project too, whatever the working folder.
+      assert.deepEqual(configHome({ PTC_INSTALLATION: installation, XDG_CONFIG_HOME: inProject, CLAUDE_PROJECT_DIR: project }, home, resolve('/')), {
+        base: join(home, '.config'),
+        ignored: inProject,
+      });
+    }
+  });
+
+  it('keeps an XDG_CONFIG_HOME outside the project, and any for a plain launch', () => {
+    assert.deepEqual(configHome({ PTC_INSTALLATION: 'plugin', XDG_CONFIG_HOME: elsewhere }, home, project), { base: elsewhere });
+    assert.deepEqual(configHome({ XDG_CONFIG_HOME: inProject }, home, project), { base: inProject });
+    assert.deepEqual(configHome({ PTC_INSTALLATION: 'plugin' }, home, project), { base: join(home, '.config') });
+  });
+
+  it('never takes the home folder, or a folder holding it, for a project', () => {
+    // Claude Desktop starts the extension in / or in the home folder.
+    for (const cwd of [resolve('/'), home]) {
+      assert.deepEqual(configHome({ PTC_INSTALLATION: 'extension', XDG_CONFIG_HOME: elsewhere }, home, cwd), { base: elsewhere });
+    }
   });
 });
