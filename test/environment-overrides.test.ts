@@ -73,14 +73,16 @@ const sessionEnv = (project: string, extra: NodeJS.ProcessEnv = {}): NodeJS.Proc
 describe('environment overrides: resolution order', () => {
   const all = profiles({ 'my-app [local]': 'observability' });
 
-  it('goes session override, Claude environment, PTC_ENV, the default option, default, everything', () => {
+  it('goes session override, PTC_ENV, Claude environment, the default option, default, everything', () => {
     const env = { PTC_ENV: 'payments', PTC_DEFAULT_ENV: 'observability' };
     assert.equal(chooseEnvironment(all, env, { session: 'default', claudeEnvironment: 'my-app [local]' }).chosenBy, 'session');
     assert.equal(chooseEnvironment(all, env, { session: 'default', claudeEnvironment: 'my-app [local]' }).requested, 'default');
-    const claude = chooseEnvironment(all, env, { claudeEnvironment: 'my-app [local]' });
-    assert.deepEqual([claude.chosenBy, claude.requested], ['claudeEnvironment', 'observability']);
-    const variable = chooseEnvironment(all, env, { claudeEnvironment: 'other [local]' });
+    // PTC_ENV, as the saved environment or the project's settings set it, wins over the profile's entry.
+    const variable = chooseEnvironment(all, env, { claudeEnvironment: 'my-app [local]' });
     assert.deepEqual([variable.chosenBy, variable.requested, variable.variable], ['PTC_ENV', 'payments', 'PTC_ENV']);
+    const claude = chooseEnvironment(all, { PTC_DEFAULT_ENV: 'default' }, { claudeEnvironment: 'my-app [local]' });
+    assert.deepEqual([claude.chosenBy, claude.requested], ['claudeEnvironment', 'observability']);
+    assert.equal(chooseEnvironment(all, { PTC_DEFAULT_ENV: 'payments' }, { claudeEnvironment: 'other [local]' }).chosenBy, 'default option');
     const option = chooseEnvironment(all, { PTC_DEFAULT_ENV: 'observability' });
     assert.deepEqual([option.chosenBy, option.requested, option.defaultOption], ['default option', 'observability', 'observability']);
     assert.equal(chooseEnvironment(all, {}).chosenBy, 'default');
@@ -122,10 +124,13 @@ describe('environment overrides: warnings', () => {
     assert.match(text, /PTC_DEFAULT_ENV \(the Environment option\) names environment other/);
   });
 
-  it('says when the session or the Claude environment overrides a different PTC_ENV, and not when they agree', () => {
+  it('says when PTC_ENV wins over a different entry, or the session over a different PTC_ENV, and not when they agree', () => {
     const all = profiles({ 'my-app [local]': 'observability' });
     const claude = chooseEnvironment(all, { PTC_ENV: 'payments' }, { claudeEnvironment: 'my-app [local]' });
-    assert.deepEqual(claude.warnings, [`"my-app [local]" sets PTC_ENV=payments, or the project's settings do; the profile's claudeEnvironments entry for it chooses observability`]);
+    assert.equal(claude.requested, 'payments');
+    assert.deepEqual(claude.warnings, [
+      `"my-app [local]" sets PTC_ENV=payments, or the project's settings do, which wins; the profile's claudeEnvironments entry for it says observability: update or remove the entry`,
+    ]);
     assert.deepEqual(chooseEnvironment(all, { PTC_ENV: 'observability' }, { claudeEnvironment: 'my-app [local]' }).warnings, []);
     const session = chooseEnvironment(all, { PTC_ENV: 'payments' }, { session: 'default' });
     assert.deepEqual(session.warnings, ["PTC_ENV is payments; this session's override chooses default"]);
@@ -242,7 +247,7 @@ describe('environment overrides: the run record', () => {
     let record = await read();
     assert.deepEqual(
       { environment: record.environment, chosenBy: record.chosenBy, incomingEnv: record.incomingEnv, defaultEnv: record.defaultEnv, claudeEnvironment: record.claudeEnvironment, session: record.session },
-      { environment: 'observability', chosenBy: 'claudeEnvironment', incomingEnv: 'payments', defaultEnv: 'default', claudeEnvironment: 'my-app [local]', session: SESSION },
+      { environment: 'payments', chosenBy: 'PTC_ENV', incomingEnv: 'payments', defaultEnv: 'default', claudeEnvironment: 'my-app [local]', session: SESSION },
     );
     assert.equal(record.warnings?.length, 1);
     update({ environment: environmentFields(activate(all, {}, chooseEnvironment(all, {}, { session: 'payments' }))) });
@@ -290,12 +295,12 @@ describe('environment overrides: the CLI', () => {
     const out = await environmentsCommand(['use', 'my-app [local]', 'Payments', '--yes'], deps(env));
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).claudeEnvironments, { 'my-app [local]': 'payments' });
     assert.ok(await stat(`${file}.bak`));
-    assert.match(out, /Sessions started from "my-app \[local\]" now load environment payments/);
-    assert.match(out, new RegExp(`Open session ${SESSION}: its PTC_ENV is default; this entry chooses payments instead`));
+    assert.match(out, /Sessions started from "my-app \[local\]" without a PTC_ENV now load environment payments/);
+    assert.match(out, new RegExp(`Warning: open session ${SESSION} has PTC_ENV=default, which wins: this entry \\(payments\\) doesn't apply to it`));
     assert.match(shown.join('\n'), /claudeEnvironments\["my-app \[local\]"\]/);
     const cleared = await environmentsCommand(['use', 'my-app [local]', '--clear', '--yes'], deps(env));
     assert.equal(JSON.parse(await readFile(file, 'utf8')).claudeEnvironments, undefined);
-    assert.match(cleared, /back to the PTC_ENV it sets/);
+    assert.match(cleared, /without a PTC_ENV are back to the Environment option or the defaults/);
     await assert.rejects(environmentsCommand(['use', 'my-app [local]', '--clear', '--yes'], deps(env)), /no claudeEnvironments entry for "my-app \[local\]"/);
     records.length = 0;
   });
@@ -320,18 +325,20 @@ describe('environment overrides: the CLI', () => {
     await writeOverride(SESSION, 'payments', { XDG_CONFIG_HOME: config });
     const text = await environmentsCommand(['which'], deps(env));
     assert.match(text, /1\. Session override: payments {2}<- chosen/);
-    assert.match(text, /2\. Claude environment: "my-app \[local\]", claudeEnvironments entry: observability\n/);
-    assert.match(text, /3\. PTC_ENV: default\n/);
+    assert.match(text, /2\. PTC_ENV: default\n/);
+    assert.match(text, /3\. Claude environment: "my-app \[local\]", claudeEnvironments entry: observability\n/);
     assert.match(text, /Warning: PTC_ENV is default; this session's override chooses payments\./);
     await clearOverride(SESSION, { XDG_CONFIG_HOME: config });
     const json = JSON.parse(await environmentsCommand(['which', '--json'], deps(env)));
-    assert.equal(json.choice.chosenBy, 'claudeEnvironment');
-    assert.equal(json.choice.requested, 'observability');
+    assert.equal(json.choice.chosenBy, 'PTC_ENV');
+    assert.match(json.choice.warnings[0], /which wins; the profile's claudeEnvironments entry for it says observability/);
+    const unset = JSON.parse(await environmentsCommand(['which', '--json'], deps(sessionEnv(project))));
+    assert.deepEqual([unset.choice.chosenBy, unset.choice.requested], ['claudeEnvironment', 'observability']);
     // A running server's record is what counts: it says what reached the server.
     records.push({ pid: 7, installation: 'plugin', profilesFile: file, standby: false, startedAt: 0, session: SESSION, incomingEnv: 'payments', environment: 'payments', chosenBy: 'PTC_ENV' });
     const running = await environmentsCommand(['which'], deps(env));
     assert.match(running, /Running server \(process 7\): environment payments, chosen by PTC_ENV\./);
-    assert.match(running, /3\. PTC_ENV: payments {2}<- chosen/);
+    assert.match(running, /2\. PTC_ENV: payments {2}<- chosen/);
     records.length = 0;
     const list = await environmentsCommand(['list'], deps(env));
     assert.match(list, /- "my-app \[local\]": observability/);
@@ -361,9 +368,13 @@ describe('environment overrides: the SessionStart hook', () => {
     const appDir = await appFixture({ cwd: project });
     const env = sessionEnv(project, { PTC_ENV: 'payments', XDG_CONFIG_HOME: config, SECRET_THING: 'x' });
     const check = (await hook.environmentCheck(env, join(config, 'pro-tool-call'), appDir))!;
-    assert.equal(check.environment, 'observability');
+    assert.equal(check.environment, 'payments');
     assert.equal(check.claudeEnvironment, 'my-app [local]');
-    assert.deepEqual(check.warnings, [`"my-app [local]" sets PTC_ENV=payments, or the project's settings do; the profile's claudeEnvironments entry for it chooses observability`]);
+    assert.deepEqual(check.warnings, [
+      `"my-app [local]" sets PTC_ENV=payments, or the project's settings do, which wins; the profile's claudeEnvironments entry for it says observability: update or remove the entry`,
+    ]);
+    const { PTC_ENV: _unset, ...withoutVariable } = env;
+    assert.equal((await hook.environmentCheck(withoutVariable, join(config, 'pro-tool-call'), appDir))!.environment, 'observability');
     // A session override wins, and an unknown one is named.
     await mkdir(join(config, 'pro-tool-call', 'run', 'sessions'), { recursive: true });
     await writeFile(join(config, 'pro-tool-call', 'run', 'sessions', `${SESSION}.json`), JSON.stringify({ environment: 'nowhere', setAt: 1 }));
@@ -385,7 +396,7 @@ describe('environment overrides: the SessionStart hook', () => {
 });
 
 describe('environment overrides: the running server', () => {
-  it("switches live when this session's override or the profile's entry changes", async (t) => {
+  it("switches live when this session's override changes, and warns when PTC_ENV wins over the profile's entry", async (t) => {
     const home = await tempDir('ptc-live-env-');
     const config = join(home, 'pro-tool-call');
     await mkdir(config, { recursive: true });
@@ -438,9 +449,9 @@ describe('environment overrides: the running server', () => {
       await until(async () => (await connects()) === 'alpha__connect', 'the override removed');
       if (!macos) return t.diagnostic('the Claude environment part runs on macOS only');
       await write({ 'my-app [local]': 'third' });
-      await until(async () => (await connects()) === 'gamma__connect', "the profile's entry");
+      await until(() => /"my-app \[local\]" sets PTC_ENV=work, or the project's settings do, which wins/.test(log), 'the stale entry warning');
       assert.match(log, /Claude environment: "my-app \[local\]"/);
-      assert.match(log, /"my-app \[local\]" sets PTC_ENV=work, or the project's settings do/);
+      assert.equal(await connects(), 'alpha__connect', 'PTC_ENV still wins');
     } finally {
       await client.close();
     }

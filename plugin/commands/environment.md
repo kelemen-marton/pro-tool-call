@@ -5,8 +5,8 @@ argument-hint: <environment> | --clear | which
 
 Set or show the Pro-Tool-Call environment of this session only. Argument: `$ARGUMENTS` (`which` if empty).
 
-- `<environment>`: this session loads that environment of the user's profile from now on, ahead of the Claude
-  environment's entry, `PTC_ENV` and the defaults. `all` loads every integration.
+- `<environment>`: this session loads that environment of the user's profile from now on, ahead of `PTC_ENV`,
+  the Claude environment's entry and the defaults. `all` loads every integration.
 - `--clear`: remove this session's override; the usual order applies again.
 - `which`: report, change nothing.
 

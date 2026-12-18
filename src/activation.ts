@@ -201,7 +201,7 @@ const none = (profiles: Profiles, disabled: string, warnings: string[] = []): Ac
 });
 
 /** What chose the environment, highest first (docs/design/environment-overrides.md). */
-export const CHOSEN_BY = ['session', 'claudeEnvironment', 'PTC_ENV', 'default option', 'default', 'all'] as const;
+export const CHOSEN_BY = ['session', 'PTC_ENV', 'claudeEnvironment', 'default option', 'default', 'all'] as const;
 export type ChosenBy = (typeof CHOSEN_BY)[number];
 
 /** Which environment to load, and why: before the profile's environment is checked or loaded. */
@@ -264,13 +264,16 @@ export function chooseEnvironment(profiles: Profiles, env: NodeJS.ProcessEnv = p
     if (incoming && incoming !== session) warnings.push(`${fromVariable.variable} is ${incoming}; this session's override chooses ${session}`);
     return { requested: session, chosenBy: 'session', ...base };
   }
-  if (mapped) {
-    if (incoming && incoming !== mapped) {
-      warnings.push(`"${claude}" sets ${fromVariable.variable}=${incoming}, or the project's settings do; the profile's claudeEnvironments entry for it chooses ${mapped}`);
+  // A PTC_ENV set since (in the saved environment or the project's settings) is the newer intent: the entry is stale.
+  if (incoming) {
+    if (mapped && mapped !== incoming) {
+      warnings.push(
+        `"${claude}" sets ${fromVariable.variable}=${incoming}, or the project's settings do, which wins; the profile's claudeEnvironments entry for it says ${mapped}: update or remove the entry`,
+      );
     }
-    return { requested: mapped, chosenBy: 'claudeEnvironment', ...base };
+    return { requested: incoming, chosenBy: 'PTC_ENV', variable: fromVariable.variable, ...base };
   }
-  if (incoming) return { requested: incoming, chosenBy: 'PTC_ENV', variable: fromVariable.variable, ...base };
+  if (mapped) return { requested: mapped, chosenBy: 'claudeEnvironment', ...base };
   if (defaultOption) return { requested: defaultOption, chosenBy: 'default option', variable: fromOption.variable, ...base };
   return { chosenBy: Object.hasOwn(profiles.environments ?? {}, DEFAULT_ENVIRONMENT) ? 'default' : 'all', ...base };
 }

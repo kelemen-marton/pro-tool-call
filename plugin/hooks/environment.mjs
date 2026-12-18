@@ -88,10 +88,12 @@ export async function environmentCheck(env, configDir, appDir) {
   if (fromSession) {
     [environment, chosenBy] = [fromSession, "this session's override"];
     if (incoming && incoming !== fromSession) warnings.push(`PTC_ENV is ${incoming}; this session's override chooses ${fromSession}`);
-  } else if (mapped) {
-    [environment, chosenBy] = [mapped, `the claudeEnvironments entry for "${claude}"`];
-    if (incoming && incoming !== mapped) warnings.push(`"${claude}" sets PTC_ENV=${incoming}, or the project's settings do; the profile's claudeEnvironments entry for it chooses ${mapped}`);
-  } else if (incoming) [environment, chosenBy] = [incoming, 'PTC_ENV'];
+  } else if (incoming) {
+    [environment, chosenBy] = [incoming, 'PTC_ENV'];
+    if (mapped && mapped !== incoming) {
+      warnings.push(`"${claude}" sets PTC_ENV=${incoming}, or the project's settings do, which wins; the profile's claudeEnvironments entry for it says ${mapped}: update or remove the entry`);
+    }
+  } else if (mapped) [environment, chosenBy] = [mapped, `the claudeEnvironments entry for "${claude}"`];
   else if (defaultOption) [environment, chosenBy] = [defaultOption, 'the Environment option'];
   else if (names.includes('default')) [environment, chosenBy] = ['default', 'the default'];
   else [environment, chosenBy] = [ALL, 'no environment chosen'];

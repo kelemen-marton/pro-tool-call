@@ -125,7 +125,7 @@ export function describeClaudeEnvironments(profiles: Profiles, saved: string[] |
   const entries = profiles.claudeEnvironments ?? {};
   if (!always && !Object.keys(entries).length) return '';
   const lines: string[] = [];
-  lines.push('Claude environments (claudeEnvironments wins over the PTC_ENV a saved environment sets):');
+  lines.push('Claude environments (claudeEnvironments applies where no PTC_ENV is set; a PTC_ENV wins over it):');
   const names = [...new Set([...(saved ?? []), ...Object.keys(entries)])];
   if (!names.length) lines.push('- none');
   for (const name of names) {
@@ -153,13 +153,14 @@ async function useForClaudeEnvironment(flags: Parsed, deps: EnvironmentsDeps, sa
   if (!written) return lines.join('\n');
   lines.push(
     environment
-      ? `Sessions started from "${claude}" now load environment ${environment}, open ones within a few seconds.`
-      : `Sessions started from "${claude}" are back to the PTC_ENV it sets (or the defaults).`,
+      ? `Sessions started from "${claude}" without a PTC_ENV now load environment ${environment}, open ones within a few seconds. A PTC_ENV (from the saved environment or the project's settings) still wins.`
+      : `Sessions started from "${claude}" without a PTC_ENV are back to the Environment option or the defaults.`,
   );
   for (const r of (await records()).filter((r) => r.claudeEnvironment === claude)) {
-    const now = environment ?? r.incomingEnv ?? r.defaultEnv;
+    const now = r.incomingEnv ?? environment ?? r.defaultEnv;
+    if (r.chosenBy === 'session') continue;
     if (r.incomingEnv && environment && r.incomingEnv !== environment) {
-      lines.push(`Open session ${r.session ?? `(process ${r.pid})`}: its PTC_ENV is ${r.incomingEnv}; this entry chooses ${environment} instead.`);
+      lines.push(`Warning: open session ${r.session ?? `(process ${r.pid})`} has PTC_ENV=${r.incomingEnv}, which wins: this entry (${environment}) doesn't apply to it. Change the saved environment's PTC_ENV, or use --session for this session.`);
     } else if (r.environment !== now) {
       lines.push(`Open session ${r.session ?? `(process ${r.pid})`}: loaded ${r.environment ?? 'everything'}, switches to ${now ?? 'the default'}.`);
     }
@@ -193,7 +194,7 @@ async function useForSession(flags: Parsed, deps: EnvironmentsDeps, env: NodeJS.
   } else {
     const environment = checkEnvironment(await loadProfiles(deps.file), given!);
     await writeOverride(session, environment, env);
-    lines.push(`This session (${session}) now loads environment ${environment}, ahead of everything else.`);
+    lines.push(`This session (${session}) now loads environment ${environment}, ahead of everything else (PTC_ENV too).`);
     for (const r of mine) if (r.incomingEnv && r.incomingEnv !== environment) lines.push(`Its PTC_ENV is ${r.incomingEnv}; the override wins.`);
   }
   lines.push(
@@ -246,8 +247,8 @@ function describeResolution({ session, choice, servers, claudeNote }: Resolution
     ...(session && !servers.length ? [`No running ${DISPLAY_NAME} server belongs to this session; showing what one would load, from this command's environment.`] : []),
     'Resolution, highest first:',
     `1. Session override: ${choice.chosenBy === 'session' ? choice.requested : 'none'}${mark('session')}`,
-    `2. Claude environment: ${choice.claudeEnvironment ? `"${choice.claudeEnvironment}", claudeEnvironments entry: ${entry ?? 'none'}` : `none${claudeNote ? ` (${claudeNote})` : ''}`}${mark('claudeEnvironment')}`,
-    `3. PTC_ENV: ${choice.incoming ?? 'unset'}${mark('PTC_ENV')}`,
+    `2. PTC_ENV: ${choice.incoming ?? 'unset'}${mark('PTC_ENV')}`,
+    `3. Claude environment: ${choice.claudeEnvironment ? `"${choice.claudeEnvironment}", claudeEnvironments entry: ${entry ?? 'none'}` : `none${claudeNote ? ` (${claudeNote})` : ''}`}${mark('claudeEnvironment')}`,
     `4. PTC_DEFAULT_ENV (the Environment option): ${choice.defaultOption ?? 'unset'}${mark('default option')}`,
     `5. The profile's default environment: ${hasDefault ? DEFAULT_ENVIRONMENT : 'none'}${mark('default')}`,
     `6. Everything${mark('all')}`,

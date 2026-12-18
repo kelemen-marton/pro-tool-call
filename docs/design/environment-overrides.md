@@ -22,18 +22,25 @@ Re-evaluated whenever the profile file or the session's override changes; highes
 
 1. **Session override**: set by the user for one session (`ptc environments use --session`), keyed by the Claude
    session id.
-2. **Claude environment**: the profile's top-level `"claudeEnvironments": { "<Claude environment name>": "<environment>" }`,
+2. **`PTC_ENV`** (or `A2A_BRIDGE_ENV`), as the app's saved environment or the project's settings set it at start.
+3. **Claude environment**: the profile's top-level `"claudeEnvironments": { "<Claude environment name>": "<environment>" }`,
    for the saved environment the session was started from.
-3. **`PTC_ENV`** (or `A2A_BRIDGE_ENV`), as the app's saved environment or the project's settings set it at start.
 4. **`PTC_DEFAULT_ENV`**: the plugin's and the extension's Environment option.
 5. The profile's **`default`** environment.
 6. **Everything**, when the profile has no `default`.
 
 An unknown name at the step that wins still loads nothing (fail closed), as `PTC_ENV` does today.
 
+Why `PTC_ENV` wins over the entry: the entry is a best-effort stand-in for the `PTC_ENV` a saved environment can't
+show. When the user later sets or changes `PTC_ENV` in the app, that is the newer, deliberate choice, and the entry is
+the stale copy: the app's value applies, with a warning to update or remove the entry. Which of the saved environment
+and the project's settings set `PTC_ENV` can't be told apart; both are deliberate, so both win, and the warning names
+both. So the entry applies, and switches open sessions live, only where no `PTC_ENV` is set; the session override
+switches any session.
+
 ## Finding the session's Claude environment
 
-Best effort, read-only, macOS Claude Desktop only (other platforms and terminal Claude Code skip step 2):
+Best effort, read-only, macOS Claude Desktop only (other platforms and terminal Claude Code skip step 3):
 
 - The server gets `CLAUDE_CODE_HOST_SESSION_ID` (`local_<uuid>`), `CLAUDE_CODE_ACCOUNT_UUID` and `CLAUDE_PROJECT_DIR`.
 - The session record is `~/Library/Application Support/Claude/claude-code-sessions/<account>/<folder>/<session>.json`.
@@ -44,7 +51,7 @@ Best effort, read-only, macOS Claude Desktop only (other platforms and terminal 
 Overrides are keyed by name (what the user sees) and resolved through the id. The record's `cwd` (or `worktreePath`)
 must be `CLAUDE_PROJECT_DIR`: a project that sets a different `CLAUDE_CODE_HOST_SESSION_ID` can't borrow another
 folder's entry. Ids are checked against a strict pattern before they become path parts, and the files read are size
-bounded. Anything missing, unparseable or not matching skips step 2 with a note in the log; the server never fails
+bounded. Anything missing, unparseable or not matching skips step 3 with a note in the log; the server never fails
 because of it.
 
 The session's saved environment can't change while it runs, so the session record (large, rewritten on every turn) is
@@ -71,8 +78,9 @@ was chosen before (a broken edit); a different choice that names an unknown envi
 - **Invalid names**: an override, `PTC_ENV`, `PTC_DEFAULT_ENV` or a `claudeEnvironments` value naming an environment
   the profile lacks; a `claudeEnvironments` key that matches no saved Claude environment (when the app's list can be
   read).
-- **Mismatch**: step 1 or 2 wins over a different `PTC_ENV`, e.g. `"my-app [local]" sets PTC_ENV=a, or the
-  project's settings do; the profile's claudeEnvironments entry chooses b`.
+- **Mismatch**: the session override wins over a different `PTC_ENV`, or `PTC_ENV` wins over a different entry, e.g.
+  `"my-app [local]" sets PTC_ENV=a, or the project's settings do, which wins; the profile's claudeEnvironments entry
+  for it says b: update or remove the entry`.
 
 They are logged, put in the server instructions (at connect) and at the top of `list_agents` (current), shown by the
 plugin's SessionStart hook for new sessions, and by `ptc environments which`, `ptc integrations` and `ptc overview`.
@@ -84,7 +92,8 @@ option, the Claude environment's name and the warnings: names only, never other 
 - `ptc environments [list]`: the environments, the `claudeEnvironments` entries and the saved Claude environments.
 - `ptc environments use "<Claude environment>" <env> | --clear [--yes]`: edits `claudeEnvironments` like the other
   profile-writing commands (shows the change, confirms or `--yes`, keeps `.bak`, refuses a file the user doesn't own).
-  Both names are checked, listing the valid ones; open sessions whose `PTC_ENV` differs are reported.
+  Both names are checked, listing the valid ones; open sessions whose `PTC_ENV` differs, which the entry won't
+  reach, are named with a warning.
 - `ptc environments use --session <env> | --clear [--session-id <id>]`: the current session's override, found through
   `CLAUDE_CODE_HOST_SESSION_ID`; `--session-id` works from a plain terminal; neither refuses.
 - `ptc environments which [--session-id <id>]`: the resolution for the session, step by step.
