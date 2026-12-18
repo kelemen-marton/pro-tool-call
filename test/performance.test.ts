@@ -43,13 +43,15 @@ const events = async (body: ReadableStream<Uint8Array>, limits = {}): Promise<st
 
 describe('performance: SSE reader', () => {
   it('reads a long event arriving in small chunks in linear time', async () => {
-    const big = 'x'.repeat(2 * 1024 * 1024);
-    const started = performance.now();
+    const big = 'x'.repeat(4 * 1024 * 1024);
+    // This process's CPU time, not the clock: other processes running at the same time don't count.
+    const started = process.cpuUsage();
     const got = await events(chunked(`data: ${big}\r\n\r\ndata: next\n\n`, 512));
-    const elapsed = performance.now() - started;
+    const { user, system } = process.cpuUsage(started);
+    const ms = (user + system) / 1000;
     assert.deepEqual(got.map((e) => e.length), [big.length, 4]);
-    // Quadratic re-scanning took about a second for this; linear takes milliseconds.
-    assert.ok(elapsed < 500, `took ${elapsed.toFixed(0)} ms`);
+    // Re-scanning the whole line on every chunk takes seconds of CPU for this; linear reading, under 100 ms.
+    assert.ok(ms < 500, `took ${ms.toFixed(0)} ms of CPU time`);
   });
 
   it('keeps line breaks, \\r\\n split across chunks, multi-line data and a missing final blank line', async () => {
