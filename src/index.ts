@@ -342,7 +342,7 @@ async function main(argv: string[]): Promise<void> {
       // Connections shared across reloads: an integration a reload leaves as it was keeps them (pool.ts).
       const pool = new ConnectionPool();
       // For `overview` and `environments which`: what this server loaded, until it exits.
-      let updateRecord: Awaited<ReturnType<typeof recordRun>> = () => undefined;
+      let updateRecord: Awaited<ReturnType<typeof recordRun>> = () => Promise.resolve();
       /** The activation served now: a reload that breaks the same choice keeps it. */
       let servedActivation = activation;
       /** One reading of the profile file, served; `fingerprint` identifies its content and the session's choices. */

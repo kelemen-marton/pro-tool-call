@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
 - Warnings for names that match no environment or saved Claude environment, for a session override that wins over a different `PTC_ENV`, and for a `PTC_ENV` that wins over a different (stale) entry: in the log, the server instructions, at the top of `list_agents`, in the plugin's SessionStart message, and from `ptc environments`, `ptc integrations` and `ptc overview`. The running server's record (`run/<pid>.json`) says what chose its environment, the `PTC_ENV` it got and the saved environment's name.
 - The README's new "What works where" section, and tags in `ptc help`, say which features work with any MCP client and which depend on Claude Code, Claude Desktop, or Claude Desktop's Code tab.
 
+### Fixed
+
+- An edit to the profile file or `claude-connectors.json` right as Pro-Tool-Call started watching it (at start-up, or after its folder was replaced) could go unnoticed on macOS, whose folder events begin a moment after the watch does. The file is now checked a few times in the first seconds of each watch.
+
 ## [0.13.2] - 2026-12-18
 
 ### Changed

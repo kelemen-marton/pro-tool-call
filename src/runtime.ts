@@ -76,14 +76,14 @@ async function writeRecord(file: string, record: RunRecord): Promise<void> {
 
 /**
  * Writes this process's record and returns a function that updates it: the client's name once it is known, and
- * standby as the connector mode switches it. The record is
- * removed when the process exits. Failures are only reported: the server runs without a record.
+ * standby as the connector mode switches it. Each update resolves once the record holds it (or a later one). The record
+ * is removed when the process exits. Failures are only reported: the server runs without a record.
  */
 export async function recordRun(
   record: Omit<RunRecord, 'pid' | 'startedAt'>,
   env: NodeJS.ProcessEnv = process.env,
   onError: (message: string) => void = () => undefined,
-): Promise<(update: { client?: string | undefined; standby?: boolean; environment?: EnvironmentFields }) => void> {
+): Promise<(update: { client?: string | undefined; standby?: boolean; environment?: EnvironmentFields }) => Promise<void>> {
   const dir = runDir(env);
   const file = join(dir, `${process.pid}.json`);
   let current: RunRecord = { ...record, pid: process.pid, startedAt: Date.now() };
@@ -93,7 +93,7 @@ export async function recordRun(
     process.once('exit', () => rmSync(file, { force: true }));
   } catch (err) {
     onError(`could not record this server for "overview": ${err instanceof Error ? err.message : String(err)}`);
-    return () => undefined;
+    return () => Promise.resolve();
   }
   let writing = Promise.resolve();
   return ({ client, standby, environment }) => {
@@ -103,10 +103,11 @@ export async function recordRun(
       for (const key of ENVIRONMENT_FIELDS) delete next[key];
       Object.assign(next, environment);
     }
-    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    if (JSON.stringify(next) === JSON.stringify(current)) return writing;
     current = next;
     // One at a time, so the last update is the one that stays.
     writing = writing.then(() => writeRecord(file, next)).catch(() => undefined);
+    return writing;
   };
 }
 
