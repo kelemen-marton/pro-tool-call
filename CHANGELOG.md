@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-19
+
 ### Added
 
 - The environment can be chosen per Claude Desktop saved environment and per session, and open sessions switch live. The order is: this session's override, `PTC_ENV`, the profile's new `claudeEnvironments` entry for the saved environment the session was started from (by its name, such as "my-app [local]"), then the Environment option, `default` and everything, as before. The entry stands in for a saved environment that sets no `PTC_ENV`; one that does wins, as the newer choice. The saved environment is read from Claude Desktop's files (tested on macOS; on Windows and Linux in Electron's default folder, untested), only for a session record of the server's own folder; the file holding the saved variables is never read. See `docs/design/environment-overrides.md`.
