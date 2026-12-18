@@ -251,7 +251,7 @@ describe('environment overrides: session overrides', () => {
     const env = { XDG_CONFIG_HOME: await tempDir('ptc-override-') };
     assert.equal(await readOverride(SESSION, env), undefined);
     const file = await writeOverride(SESSION, 'payments', env, 1_000);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.deepEqual(await readOverride(SESSION, env), { environment: 'payments', setAt: 1_000 });
     await assert.rejects(writeOverride(SESSION, 'Two Words', env), /not an environment name/);
     assert.throws(() => overrideFile('../escape', env), /not a Claude session id/);
