@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   CreateMessageRequestSchema,
   ElicitRequestSchema,
@@ -22,6 +23,7 @@ import {
 import { loadConfig, type Config } from '../src/config.ts';
 import { MAX_RELAYED_MESSAGE_CHARS, serial, siteCapabilities, siteRelay, type CallExtra } from '../src/plain.ts';
 import { parseProfiles, type Integration } from '../src/profiles.ts';
+import { PlainMcpClient } from '../src/plain-client.ts';
 import { createServer } from '../src/server.ts';
 import { startRelayServer, type RelayServer } from './fixtures/relay-mcp-server.ts';
 
@@ -30,6 +32,8 @@ before(() => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The plain-mode request timeout in the end-to-end tests: under the SDK's own 60 s default, far over any local call. */
+const TIMEOUT_MS = 30_000;
 const profile = (relay?: Record<string, unknown>): Integration =>
   parseProfiles({ agents: { mon: { url: 'https://mon.example.com/mcp', mcpMode: 'plain', auth: { type: 'none' }, ...(relay ? { relay } : {}) } } }).integrations.get('mon')!;
 
@@ -140,7 +144,6 @@ describe('plain MCP mode: elicitation and sampling end to end', () => {
   let client: Client;
   const asked: ElicitRequest['params'][] = [];
   const sampled: CreateMessageRequest['params'][] = [];
-  let answerAfterMs = 0;
   const call = async (name: string) => {
     const result = (await client.callTool({ name, arguments: {} })) as CallToolResult;
     return { result, text: result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n') };
@@ -149,8 +152,8 @@ describe('plain MCP mode: elicitation and sampling end to end', () => {
   before(async () => {
     server = await startRelayServer();
     dir = await mkdtemp(join(tmpdir(), 'a2a-elicit-'));
-    // A short request timeout: a call waiting for the user must not run into it.
-    config = loadConfig({ A2A_BRIDGE_CREDENTIALS_DIR: dir, A2A_BRIDGE_USER_SITES: join(dir, 'user-sites.json'), A2A_BRIDGE_REQUEST_TIMEOUT_MS: '400' });
+    // No ordinary call comes near the request timeout; the tests about it run it on mocked timers.
+    config = loadConfig({ A2A_BRIDGE_CREDENTIALS_DIR: dir, A2A_BRIDGE_USER_SITES: join(dir, 'user-sites.json'), A2A_BRIDGE_REQUEST_TIMEOUT_MS: String(TIMEOUT_MS) });
     const profiles = parseProfiles({
       agents: {
         // apps "never": the fixture's view would add a question of its own after signing in (see apps.test.ts).
@@ -162,7 +165,6 @@ describe('plain MCP mode: elicitation and sampling end to end', () => {
     client = new Client({ name: 'elicit-test', version: '0' }, { capabilities: { elicitation: { form: {}, url: {} }, sampling: {} } });
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
       asked.push(request.params);
-      await sleep(answerAfterMs);
       return request.params.mode === 'url' ? { action: 'accept' } : { action: 'accept', content: { region: 'eu' } };
     });
     client.setRequestHandler(CreateMessageRequestSchema, async (request) => {
@@ -190,22 +192,32 @@ describe('plain MCP mode: elicitation and sampling end to end', () => {
     assert.match(text, /\{"action":"accept","content":\{"region":"eu"\}\}/);
   });
 
-  it('keeps a call waiting for the user from timing out', async () => {
-    answerAfterMs = 900;
+  /**
+   * The timeout's clock is mocked, and jumps only once the site holds the call: no machine is too slow for this.
+   * Short timers (the site's HTTP server yields with one) still run: the clock also moves 1 ms each real millisecond.
+   * (That a question to the user pauses the timeout is tested apart, without HTTP: see "a call's timeout".)
+   */
+  const withMockedClock = async (run: () => Promise<void>): Promise<void> => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const pump = setInterval(() => mock.timers.tick(1), 1);
     try {
-      const { result, text } = await call('relay__ask');
-      assert.equal(result.isError, undefined, text);
-      assert.match(text, /"region":"eu"/);
+      await run();
     } finally {
-      answerAfterMs = 0;
+      clearInterval(pump);
+      mock.timers.reset();
     }
-  });
+  };
 
-  it('still times out a call whose site goes quiet', async () => {
-    const { result, text } = await call('relay__wait');
-    assert.equal(result.isError, true);
-    assert.match(text, /No answer from relay within 400 ms|timed out|timeout/i);
-  });
+  it('still times out a call whose site goes quiet', () =>
+    withMockedClock(async () => {
+      const pending = call('relay__wait');
+      // Once the site holds the call, the timeout passes.
+      while (server.waiting === 0) await new Promise((r) => setImmediate(r));
+      mock.timers.tick(TIMEOUT_MS);
+      const { result, text } = await pending;
+      assert.equal(result.isError, true);
+      assert.match(text, new RegExp(`No answer from relay within ${TIMEOUT_MS} ms`));
+    }));
 
   it('passes URL elicitation on with the site’s URL', async () => {
     asked.length = 0;
@@ -238,5 +250,50 @@ describe('plain MCP mode: elicitation and sampling end to end', () => {
     const answer = await server.askOutside();
     assert.match(answer, /only during a tool call/);
     assert.equal(asked.length, 0);
+  });
+});
+
+describe("a call's timeout while a site asks the user", () => {
+  // No HTTP here, so the clock can be mocked outright: only the call's own timer reads it.
+  it('pauses while the user is asked, and runs again once they answer', async () => {
+    const TIMEOUT = 1_000;
+    const site = new McpServer({ name: 'site', version: '0' });
+    site.registerTool('ask', { description: 'Asks the user.' }, async (extra) => {
+      const answer = await site.server.elicitInput({ message: 'Which region?', requestedSchema: { type: 'object', properties: {} } }, { relatedRequestId: extra.requestId });
+      return { content: [{ type: 'text' as const, text: answer.action }] };
+    });
+    site.registerTool('wait', { description: 'Never answers.' }, () => new Promise(() => undefined));
+    const plain = new PlainMcpClient({ url: 'http://127.0.0.1/mcp', version: '1.0' }, undefined, undefined, {
+      requestTimeoutMs: TIMEOUT,
+      transport: () => {
+        const [clientSide, siteSide] = InMemoryTransport.createLinkedPair();
+        void site.connect(siteSide);
+        return clientSide;
+      },
+    });
+    plain.watch({ capabilities: () => ({ elicitation: { form: {} } }) });
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      // The user answers only after many timeouts' worth of time.
+      const relay = {
+        elicit: async () => {
+          mock.timers.tick(TIMEOUT * 10);
+          return { action: 'accept' as const, content: {} };
+        },
+        sample: () => Promise.reject(new Error('not asked')),
+      };
+      const answered = await plain.callTool('ask', {}, { relay });
+      assert.equal(answered.isError, undefined);
+      assert.deepEqual(answered.content, [{ type: 'text', text: 'accept' }]);
+
+      // Without a question, the same time is too long.
+      const quiet = plain.callTool('wait', {}, { relay });
+      await new Promise((r) => setImmediate(r));
+      mock.timers.tick(TIMEOUT);
+      await assert.rejects(quiet, new RegExp(`No answer from .* within ${TIMEOUT} ms`));
+    } finally {
+      mock.timers.reset();
+      await plain.close();
+    }
   });
 });
