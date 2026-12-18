@@ -17,6 +17,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -34,11 +35,14 @@ import { APP_NAME, CLI_NAME, VERSION } from './meta.ts';
 import { connectorsPrompt } from './connectors-prompt.ts';
 import { collectOverview } from './overview.ts';
 import { overviewJson, renderOverview } from './overview-render.ts';
-import { installationOf, recordRun } from './runtime.ts';
+import { environmentFields, installationOf, recordRun, runningServers } from './runtime.ts';
 import { Standby, watchConnectorsMode } from './standby.ts';
 import { DRAIN_LIMIT_MS, LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Served } from './live.ts';
 import { ConnectionPool } from './pool.ts';
-import { activate, checkEnvironments, describeActivation, describeEnvironments, describeLocalServers } from './activation.ts';
+import { activate, checkEnvironments, chooseEnvironment, claudeEnvironmentProblems, describeActivation, describeEnvironments, describeLocalServers, type Activation, type ChoiceInputs } from './activation.ts';
+import { ACCOUNT_VAR, claudeAppDir, claudeEnvironmentOf, presetsFile, savedEnvironments, sessionGone } from './claude-app.ts';
+import { describeClaudeEnvironments, environmentsCommand, sessionOf } from './environments.ts';
+import { overrideFile, pruneOverrides, readOverride, sessionsDir } from './session-override.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
 import { deleteUserSite, mergeUserSites, saveUserSite } from './user-sites.ts';
 import { createServer, describeIntegrations, serverInstructions } from './server.ts';
@@ -262,6 +266,13 @@ async function main(argv: string[]): Promise<void> {
     await addLocalServer(config.profilesFile, first === 'instances' ? 'instances' : 'agents', argv.slice(2));
     return;
   }
+  // Reads the profile itself; `use` changes it.
+  if (first === 'environments') {
+    const out = await environmentsCommand(argv.slice(1), { file: config.profilesFile, interactive: process.stdin.isTTY === true, ...editDeps() });
+    if (argv.includes('--json')) process.stdout.write(`${out}\n`);
+    else if (out) log(out);
+    return;
+  }
   if ((first === 'integrations' || first === 'agents') && argv[1] === 'replaces') {
     await setReplaces(config.profilesFile, argv.slice(2));
     return;
@@ -286,12 +297,38 @@ async function main(argv: string[]): Promise<void> {
 
   switch (command) {
     case 'serve': {
+      // The session's own choices: its override and its Claude Desktop saved environment (environment-overrides.md).
+      const session = sessionOf(process.env);
+      const account = process.env[ACCOUNT_VAR];
+      const appDir = claudeAppDir();
+      if (session) {
+        await mkdir(sessionsDir(), { recursive: true, mode: 0o700 }).catch(() => undefined);
+        const live = new Set((await runningServers().catch(() => [])).flatMap((r) => (r.session ? [r.session] : [])));
+        live.add(session);
+        await pruneOverrides(live, (s) => sessionGone(appDir, account, s)).catch(() => undefined);
+      }
+      let claude = await claudeEnvironmentOf(process.env, appDir);
+      const logClaude = (): void => {
+        if (claude.note) log(`Claude environment: none used (${claude.note}).`);
+        else if (claude.name) log(`Claude environment: "${claude.name}".`);
+      };
+      logClaude();
+      const inputs = async (): Promise<ChoiceInputs> => {
+        const override = session ? (await readOverride(session))?.environment : undefined;
+        return { ...(override ? { session: override } : {}), ...(claude.name ? { claudeEnvironment: claude.name } : {}) };
+      };
+      const savedNames = async (): Promise<string[] | undefined> => (await savedEnvironments(appDir, account))?.map((e) => e.name);
+      const logProblems = async (read: Profiles): Promise<void> => {
+        for (const problem of claudeEnvironmentProblems(read, await savedNames())) log(`Note: ${problem}.`);
+      };
       // Only the server is narrowed to this environment; the CLI commands see every agent.
-      const environment = activate(profiles);
+      const firstInputs = await inputs();
+      const activation = activate(profiles, process.env, chooseEnvironment(profiles, process.env, firstInputs));
       // Standby (connector mode show) hides the integrations without unloading them, and follows the mode live.
       const standby = new Standby((await connectorsMode()) === 'show');
-      const activation = environment;
       for (const warning of activation.warnings) log(`Environment ${activation.environment}: ${warning}`);
+      for (const warning of activation.choice?.warnings ?? []) log(`Environment warning: ${warning}.`);
+      await logProblems(profiles);
       if (activation.disabled) log(`No integrations are loaded: ${activation.disabled}`);
       const dir = configDir();
       if (dir.endsWith(LEGACY_APP_DIR_NAME)) {
@@ -304,16 +341,24 @@ async function main(argv: string[]): Promise<void> {
       const overview = async (): Promise<string> => renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' });
       // Connections shared across reloads: an integration a reload leaves as it was keeps them (pool.ts).
       const pool = new ConnectionPool();
-      /** One reading of the profile file, served; `fingerprint` identifies its content. */
-      const serve = (read: Profiles, cfg: Config, fingerprint: string): Served => {
-        const active = activate(read);
+      // For `overview` and `environments which`: what this server loaded, until it exits.
+      let updateRecord: Awaited<ReturnType<typeof recordRun>> = () => undefined;
+      /** The activation served now: a reload that breaks the same choice keeps it. */
+      let servedActivation = activation;
+      /** One reading of the profile file, served; `fingerprint` identifies its content and the session's choices. */
+      const serve = (active: Activation, read: Profiles, cfg: Config, fingerprint: string): Served => {
         const note = describeActivation(active, read);
         return {
           fingerprint,
           names: [...active.profiles.integrations.keys()],
+          onServe: () => {
+            servedActivation = active;
+            updateRecord({ environment: environmentFields(active) });
+          },
           create: (gate) =>
             createServer(cfg, active.profiles, {
               ...(note ? { activationNote: note } : {}),
+              environmentWarnings: active.choice?.warnings ?? [],
               standby: gate,
               pool,
               // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
@@ -322,12 +367,17 @@ async function main(argv: string[]): Promise<void> {
         };
       };
       const startedWithFile = existsSync(config.profilesFile);
-      const fingerprintOf = async (file: string): Promise<string> => createHash('sha256').update((await readProfileFile(file))?.text ?? '').digest('hex');
+      const fingerprintOf = async (file: string, given?: ChoiceInputs): Promise<string> =>
+        createHash('sha256')
+          .update((await readProfileFile(file))?.text ?? '')
+          .update('\0')
+          .update(JSON.stringify(given ?? (await inputs())))
+          .digest('hex');
       const activationNote = describeActivation(activation, profiles);
       const served = activation.profiles;
       const live = new LiveServer({
         instructions: serverInstructions(served, { ...(activationNote ? { activationNote } : {}), standby: true }),
-        first: serve(profiles, config, await fingerprintOf(config.profilesFile)),
+        first: serve(activation, profiles, config, await fingerprintOf(config.profilesFile, firstInputs)),
         standby,
         drainMs: DRAIN_LIMIT_MS,
         fingerprint: () => fingerprintOf(envConfig.profilesFile),
@@ -337,9 +387,10 @@ async function main(argv: string[]): Promise<void> {
           // A file that is briefly gone (an editor saving, a checkout) is not the built-in profile.
           if (startedWithFile && !(await readProfileFile(file))) throw new Error(`${file} is missing`);
           // Read before and after: an edit landing in between is served by the reload it triggers, not under this one's name.
-          const fingerprint = await fingerprintOf(file);
+          const given = await inputs();
+          const fingerprint = await fingerprintOf(file, given);
           const read = await loadProfiles(file);
-          if ((await fingerprintOf(file)) !== fingerprint) throw new Error('it changed while it was read; the next change event reads it again');
+          if ((await fingerprintOf(file, given)) !== fingerprint) throw new Error('it changed while it was read; the next change event reads it again');
           // The same checks and notes as at startup: a file that couldn't start the server isn't served either.
           checkEnvironments(read, file);
           const cfg = withProfileSettings(envConfig, read);
@@ -348,21 +399,26 @@ async function main(argv: string[]): Promise<void> {
           for (const note of await mergeUserSites(cfg, read)) log(note);
           await addSavedSites(cfg, read);
           for (const message of missingSiteIdentity(read.integrations.values())) log(message);
-          const active = activate(read);
-          if (active.disabled && !activation.disabled) throw new Error(`it would load nothing: ${active.disabled}`);
+          const active = activate(read, process.env, chooseEnvironment(read, process.env, given));
+          // A broken edit keeps what the same choice loaded; a new choice of an unknown environment loads nothing.
+          if (active.disabled && !servedActivation.disabled && active.choice?.requested === servedActivation.choice?.requested) {
+            throw new Error(`it would load nothing: ${active.disabled}`);
+          }
+          if (active.disabled) log(`No integrations are loaded: ${active.disabled}`);
           for (const warning of active.warnings) log(`Environment ${active.environment}: ${warning}`);
-          return serve(read, cfg, fingerprint);
+          for (const warning of active.choice?.warnings ?? []) log(`Environment warning: ${warning}.`);
+          await logProblems(read);
+          return serve(active, read, cfg, fingerprint);
         },
       });
       const server = live.server;
-      // For `overview`: what this server loaded, until it exits; the client's name once it has connected.
-      const updateRecord = await recordRun(
+      updateRecord = await recordRun(
         {
           installation: installationOf(),
           profilesFile: config.profilesFile,
           standby: standby.on,
-          ...(environment.environment ? { environment: environment.environment } : {}),
-          ...(environment.disabled ? { disabled: environment.disabled } : {}),
+          ...(session ? { session } : {}),
+          ...environmentFields(activation),
         },
         process.env,
         (message) => log(`Note: ${message}`),
@@ -376,11 +432,27 @@ async function main(argv: string[]): Promise<void> {
         updateRecord({ standby: on });
         log(on ? 'Standing by for the claude.ai connectors (connector mode show): the integrations are hidden.' : 'The connector mode changed: the integrations are back.');
       });
+      // Each running server a moment apart, so one edit doesn't start every client's changed servers at once.
+      const spread = (cause: string) => () => void setTimeout(() => void live.reload(cause), Math.random() * RELOAD_SPREAD_MS).unref();
       const watchers = [
         watchConnectorsMode((mode) => standby.set(mode === 'show')),
         // Edits to the profile file are served without a restart, once they can be read and checked.
-        // Each running server a moment apart, so one edit doesn't start every client's changed servers at once.
-        watchProfileFile(envConfig.profilesFile, () => void setTimeout(() => void live.reload(), Math.random() * RELOAD_SPREAD_MS).unref()),
+        watchProfileFile(envConfig.profilesFile, spread('The profile file changed')),
+        // Only this session's override: no other session switches.
+        ...(session ? [watchProfileFile(overrideFile(session), () => void live.reload("This session's environment override changed"))] : []),
+        // A saved environment renamed in Claude Desktop: its entry may now match, or no longer.
+        ...(session && appDir
+          ? [
+              watchProfileFile(presetsFile(appDir), () => {
+                void claudeEnvironmentOf(process.env, appDir).then((next) => {
+                  if (next.name === claude.name && next.note === claude.note) return;
+                  claude = next;
+                  logClaude();
+                  return live.reload("Claude Desktop's saved environments changed");
+                });
+              }),
+            ]
+          : []),
       ];
       await server.connect(new StdioServerTransport());
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
@@ -403,7 +475,8 @@ async function main(argv: string[]): Promise<void> {
       const environments = describeEnvironments(profiles);
       const remote: Profiles = { ...profiles, integrations: new Map([...profiles.integrations].filter(([, p]) => !p.local)) };
       const replaced = describeReplaced(profiles.integrations.values());
-      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}\n${replaced}`);
+      const claude = describeClaudeEnvironments(profiles, (await savedEnvironments(claudeAppDir(), process.env[ACCOUNT_VAR]))?.map((e) => e.name));
+      log(`Profiles: ${config.profilesFile}\n${describeIntegrations(remote)}${local ? `\n${local}` : ''}${environments ? `\n${environments}` : ''}${claude ? `\n${claude}` : ''}\n${replaced}`);
       return;
     }
     case 'login': {

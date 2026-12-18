@@ -11,7 +11,7 @@
  * `<agent>`, `<agent>:<site>`, `tag:<tag>`, and `!<selector>` to exclude.
  * Activation only ever narrows the profiles: it adds no agent, site or URL.
  */
-import { setting } from './config.ts';
+import { DEFAULT_ENV_PREFIX, setting } from './config.ts';
 import { describeRun, localRun } from './local.ts';
 import { ALL_ENVIRONMENT, findSite, type Integration, type Profiles } from './profiles.ts';
 import { oneLine } from './text.ts';
@@ -34,6 +34,8 @@ export interface Activation {
   disabled?: string;
   /** Problems worth logging: selectors that match nothing. */
   warnings: string[];
+  /** Which environment was asked for, and what asked. */
+  choice?: Choice;
 }
 
 /** An agent's active sites; `true` for an agent without sites that is active. */
@@ -198,29 +200,136 @@ const none = (profiles: Profiles, disabled: string, warnings: string[] = []): Ac
   warnings,
 });
 
-/** What to load, from `PTC_ENABLED` and `PTC_ENV`. */
-export function activate(profiles: Profiles, env: NodeJS.ProcessEnv = process.env): Activation {
+/** What chose the environment, highest first (docs/design/environment-overrides.md). */
+export const CHOSEN_BY = ['session', 'claudeEnvironment', 'PTC_ENV', 'default option', 'default', 'all'] as const;
+export type ChosenBy = (typeof CHOSEN_BY)[number];
+
+/** Which environment to load, and why: before the profile's environment is checked or loaded. */
+export interface Choice {
+  /** The environment asked for: a name, `all`, or unset for the `default` environment or everything. */
+  requested?: string;
+  chosenBy: ChosenBy;
+  /** The variable read at steps 3 and 4. */
+  variable?: string;
+  /** `PTC_ENV` (or `A2A_BRIDGE_ENV`) as it reached the server, lowercase. */
+  incoming?: string;
+  /** `PTC_DEFAULT_ENV`, the plugin's or the extension's option, lowercase. */
+  defaultOption?: string;
+  /** The Claude Desktop saved environment the session was started from, by name. */
+  claudeEnvironment?: string;
+  /** Names that match no environment, and a choice that overrides a different `PTC_ENV`. */
+  warnings: string[];
+}
+
+/** What the server knows besides its variables: the session's override and its Claude environment. */
+export interface ChoiceInputs {
+  /** The session's override (session-override.ts). */
+  session?: string;
+  /** The session's Claude Desktop saved environment (claude-app.ts). */
+  claudeEnvironment?: string;
+}
+
+const knownIn = (profiles: Profiles, name: string): boolean => name === ALL_ENVIRONMENT || Object.hasOwn(profiles.environments ?? {}, name);
+const knownList = (profiles: Profiles): string => {
+  const names = Object.keys(profiles.environments ?? {});
+  return names.length ? `it has: ${[...names, ALL_ENVIRONMENT].join(', ')}` : `it defines none; ${ALL_ENVIRONMENT} loads everything`;
+};
+const normal = (value: string | undefined): string | undefined => value?.trim().toLowerCase() || undefined;
+
+/** The environment to load, from the session's override, its Claude environment, `PTC_ENV` and the defaults. */
+export function chooseEnvironment(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, inputs: ChoiceInputs = {}): Choice {
+  const fromVariable = setting(env, 'ENV', { installationDefault: false });
+  // The installation's default alone, so a PTC_ENV that wins over it doesn't hide its problems.
+  const fromOption = setting({ [`${DEFAULT_ENV_PREFIX}ENV`]: env[`${DEFAULT_ENV_PREFIX}ENV`] }, 'ENV');
+  const incoming = normal(fromVariable.value);
+  const defaultOption = normal(fromOption.value);
+  const session = normal(inputs.session);
+  const claude = inputs.claudeEnvironment;
+  const mapped = claude !== undefined && profiles.claudeEnvironments && Object.hasOwn(profiles.claudeEnvironments, claude) ? profiles.claudeEnvironments[claude] : undefined;
+  const warnings: string[] = [];
+  const unknown = (what: string, name: string): void => {
+    if (!knownIn(profiles, name)) warnings.push(`${what} names environment ${name.slice(0, 64)}, which the profile doesn't define (${knownList(profiles)})`);
+  };
+  if (session) unknown("this session's override", session);
+  if (mapped) unknown(`the profile's claudeEnvironments entry for "${claude}"`, mapped);
+  if (incoming) unknown(fromVariable.variable, incoming);
+  if (defaultOption) unknown(`${fromOption.variable} (the Environment option)`, defaultOption);
+  const base = {
+    ...(incoming ? { incoming } : {}),
+    ...(defaultOption ? { defaultOption } : {}),
+    ...(claude ? { claudeEnvironment: claude } : {}),
+    warnings,
+  };
+  if (session) {
+    if (incoming && incoming !== session) warnings.push(`${fromVariable.variable} is ${incoming}; this session's override chooses ${session}`);
+    return { requested: session, chosenBy: 'session', ...base };
+  }
+  if (mapped) {
+    if (incoming && incoming !== mapped) {
+      warnings.push(`"${claude}" sets ${fromVariable.variable}=${incoming}, or the project's settings do; the profile's claudeEnvironments entry for it chooses ${mapped}`);
+    }
+    return { requested: mapped, chosenBy: 'claudeEnvironment', ...base };
+  }
+  if (incoming) return { requested: incoming, chosenBy: 'PTC_ENV', variable: fromVariable.variable, ...base };
+  if (defaultOption) return { requested: defaultOption, chosenBy: 'default option', variable: fromOption.variable, ...base };
+  return { chosenBy: Object.hasOwn(profiles.environments ?? {}, DEFAULT_ENVIRONMENT) ? 'default' : 'all', ...base };
+}
+
+/** Problems with the profile's claudeEnvironments entries as a whole: unknown environments, unknown Claude environments. */
+export function claudeEnvironmentProblems(profiles: Profiles, saved?: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const [claude, environment] of Object.entries(profiles.claudeEnvironments ?? {})) {
+    if (!knownIn(profiles, environment)) problems.push(`claudeEnvironments entry "${claude}" names environment ${environment}, which the profile doesn't define (${knownList(profiles)})`);
+    if (saved && !saved.includes(claude)) {
+      problems.push(`claudeEnvironments entry "${claude}" matches no saved Claude Desktop environment${saved.length ? ` (there are: ${saved.map((n) => `"${n}"`).join(', ')})` : ' (there are none)'}`);
+    }
+  }
+  return problems;
+}
+
+/** The step that chose, in words, for the instructions and the CLI. */
+export function describeChoice(choice: Choice): string {
+  switch (choice.chosenBy) {
+    case 'session':
+      return "this session's override";
+    case 'claudeEnvironment':
+      return `the profile's claudeEnvironments entry for "${choice.claudeEnvironment}"`;
+    case 'PTC_ENV':
+      return choice.variable ?? ENV_VAR;
+    case 'default option':
+      return `${choice.variable ?? 'PTC_DEFAULT_ENV'}, the Environment option`;
+    case 'default':
+      return `the default; set ${ENV_VAR} to choose another`;
+    case 'all':
+      return 'no environment chosen, and the profile has no default';
+  }
+}
+
+/** What to load: `PTC_ENABLED`, then the environment `choice` asks for (by default from the variables alone). */
+export function activate(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, choice: Choice = chooseEnvironment(profiles, env)): Activation {
   const enabledSetting = setting(env, 'ENABLED');
   const enabled = (enabledSetting.value ?? '').trim().toLowerCase();
-  if (enabled === 'false') return none(profiles, `${enabledSetting.variable}=false`);
+  const chosen = { choice };
+  if (enabled === 'false') return { ...none(profiles, `${enabledSetting.variable}=false`), ...chosen };
   if (enabled !== '' && enabled !== 'true') {
-    return none(profiles, `${enabledSetting.variable} is "${(enabledSetting.value ?? '').slice(0, 40)}", not true or false`);
+    return { ...none(profiles, `${enabledSetting.variable} is "${(enabledSetting.value ?? '').slice(0, 40)}", not true or false`), ...chosen };
   }
   const environments = profiles.environments ?? {};
-  const envSetting = setting(env, 'ENV');
-  const requested = (envSetting.value ?? '').trim().toLowerCase();
+  const requested = choice.requested;
+  const variable = choice.variable ? { variable: choice.variable } : {};
   if (!requested) {
-    if (!Object.hasOwn(environments, DEFAULT_ENVIRONMENT)) return { profiles: everything(profiles), warnings: [] };
-    return activateEnvironment(profiles, DEFAULT_ENVIRONMENT, { source: 'default' });
+    if (!Object.hasOwn(environments, DEFAULT_ENVIRONMENT)) return { profiles: everything(profiles), warnings: [], ...chosen };
+    return { ...activateEnvironment(profiles, DEFAULT_ENVIRONMENT, { source: 'default' }), ...chosen };
   }
   if (requested === ALL_ENVIRONMENT) {
-    return { profiles: everything(profiles), environment: ALL_ENVIRONMENT, source: 'variable', variable: envSetting.variable, warnings: [] };
+    return { profiles: everything(profiles), environment: ALL_ENVIRONMENT, source: 'variable', ...variable, warnings: [], ...chosen };
   }
   if (!Object.hasOwn(environments, requested)) {
     const known = Object.keys(environments);
-    return none(profiles, `${envSetting.variable}=${requested.slice(0, 64)} matches no environment in the profile${known.length ? ` (it has: ${known.join(', ')})` : ' (it defines none)'}`);
+    const who = choice.chosenBy === 'session' || choice.chosenBy === 'claudeEnvironment' ? `${describeChoice(choice)} (${requested.slice(0, 64)})` : `${choice.variable}=${requested.slice(0, 64)}`;
+    return { ...none(profiles, `${who} matches no environment in the profile${known.length ? ` (it has: ${known.join(', ')})` : ' (it defines none)'}`), ...chosen };
   }
-  return activateEnvironment(profiles, requested, { source: 'variable', variable: envSetting.variable });
+  return { ...activateEnvironment(profiles, requested, { source: 'variable', ...variable }), ...chosen };
 }
 
 /** Every agent and site, each local server with its own parameters: what loads without environments, or with `all`. */
@@ -239,11 +348,18 @@ function activateEnvironment(profiles: Profiles, environment: string, how: Pick<
 
 /** The line for the server instructions: which environment is active, and the others by name. */
 export function describeActivation(activation: Activation, all: Profiles): string | undefined {
+  const line = activationLine(activation, all);
+  const warnings = activation.choice?.warnings ?? [];
+  if (!warnings.length) return line;
+  return [line, ...warnings.map((w) => `Environment warning: ${w}.`)].filter(Boolean).join('\n');
+}
+
+function activationLine(activation: Activation, all: Profiles): string | undefined {
   const names = Object.keys(all.environments ?? {});
   if (activation.disabled) return `${DISPLAY_NAME} loads no integrations: ${activation.disabled}.`;
   if (!activation.environment) return undefined;
   const others = names.filter((n) => n !== activation.environment);
-  const how = activation.source === 'variable' ? (activation.variable ?? ENV_VAR) : `the default; set ${ENV_VAR} to choose another`;
+  const how = activation.choice ? describeChoice(activation.choice) : activation.source === 'variable' ? (activation.variable ?? ENV_VAR) : `the default; set ${ENV_VAR} to choose another`;
   const descriptions = all.environmentDescriptions ?? {};
   // One line each: the active environment's description in full, the others' cut short (`ptc agents` shows them whole).
   const about = (name: string): string => (descriptions[name] ? ` (${oneLine(descriptions[name], 100)})` : '');

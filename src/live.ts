@@ -72,6 +72,8 @@ export interface Served {
   create(standby: Standby): McpServer;
   /** The integrations it serves, for the log. */
   names: string[];
+  /** Called once it is the one served. */
+  onServe?(): void;
 }
 
 export interface LiveOptions {
@@ -170,8 +172,8 @@ export class LiveServer {
    * Reads the profile file again and, when it changed and can be served, switches to it. Returns what happened, for
    * the log and tests. One reload at a time.
    */
-  reload(): Promise<'reloaded' | 'unchanged' | 'kept' | 'not connected'> {
-    const run = this.#reloading.then(() => this.#reload());
+  reload(cause = 'The profile file changed'): Promise<'reloaded' | 'unchanged' | 'kept' | 'not connected'> {
+    const run = this.#reloading.then(() => this.#reload(cause));
     this.#reloading = run.then(
       () => undefined,
       () => undefined,
@@ -179,7 +181,7 @@ export class LiveServer {
     return run;
   }
 
-  async #reload(): Promise<'reloaded' | 'unchanged' | 'kept' | 'not connected'> {
+  async #reload(cause: string): Promise<'reloaded' | 'unchanged' | 'kept' | 'not connected'> {
     if (!this.#current || this.#closed) return 'not connected';
     const current = await this.#current.catch(() => undefined);
     // A save that changed nothing (a touch, a sync tool) reads and checks nothing, and logs nothing.
@@ -191,7 +193,7 @@ export class LiveServer {
     try {
       served = await this.#options.read();
     } catch (err) {
-      log(`The profile file changed but can't be used, so the integrations stay as they were: ${oneLine(errorMessage(err), 500)}`);
+      log(`${cause} but the profile can't be used, so the integrations stay as they were: ${oneLine(errorMessage(err), 500)}`);
       return 'kept';
     }
     if (current && served.fingerprint === current.served.fingerprint) return 'unchanged';
@@ -199,7 +201,7 @@ export class LiveServer {
     try {
       next = await this.#build(served);
     } catch (err) {
-      log(`The profile file changed but its integrations can't be started, so they stay as they were: ${oneLine(errorMessage(err), 500)}`);
+      log(`${cause} but the integrations can't be started, so they stay as they were: ${oneLine(errorMessage(err), 500)}`);
       return 'kept';
     }
     // Closed while it started: it is not served, and nothing else will close it.
@@ -214,7 +216,8 @@ export class LiveServer {
     this.#listChanged('tools');
     if (offered.some((c) => c.resources)) this.#listChanged('resources');
     if (offered.some((c) => c.prompts)) this.#listChanged('prompts');
-    log(`The profile file changed: integrations now ${served.names.join(', ') || 'none'}.`);
+    log(`${cause}: integrations now ${served.names.join(', ') || 'none'}.`);
+    served.onServe?.();
     if (current) this.#retire(current);
     return 'reloaded';
   }

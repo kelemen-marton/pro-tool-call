@@ -813,6 +813,26 @@ Sign-ins and cached tool lists belong to an integration and site, not to an envi
 
 **Where to set them.** Register Pro-Tool-Call once, at user level, and set the variables per project without touching that registration, where the client passes its environment on to MCP servers. In Claude Code it does: a project's `.claude/settings.json` (or `settings.local.json`) can say `{ "env": { "PTC_ENV": "payments" } }`. This wins over the plugin's **Environment** option, which the plugin passes as `PTC_DEFAULT_ENV`, but not over a `PTC_ENV` in a registration's own `env` block: Claude Code puts that over the variables it passes on. Don't forward them with `${VAR}` in the registration, which only sees the shell Claude Code started from. Claude Desktop passes a server only its registration's `env`, so there the environment is set in `claude_desktop_config.json` and applies to every chat. Load each service either through Pro-Tool-Call or with its own connector, never both: the model would see two tool sets for it.
 
+**Per Claude environment and per session.** In Claude Desktop's Code tab, each saved environment (say "my-app [local]") can set `PTC_ENV`, but the app keeps those values encrypted, and a variable can't change while a session runs. The profile can choose instead, by the saved environment's name, and so can the user for one session. The environment is chosen in this order, again whenever the profile file or the session's override changes, and open sessions switch live (calls already running finish first):
+
+1. this session's override: `ptc environments use --session <env>`, or `/pro-tool-call:environment <env>` in the session;
+2. the profile's entry for the saved environment the session was started from;
+3. `PTC_ENV`, as the saved environment or the project's settings set it;
+4. the plugin's or extension's **Environment** option (`PTC_DEFAULT_ENV`);
+5. the profile's `default` environment;
+6. every integration.
+
+```json
+"claudeEnvironments": {
+  "my-app [local]": "payments",
+  "my-app [cloud]": "observability"
+}
+```
+
+`ptc environments use "my-app [local]" payments` writes that entry for you (shown first, then written once you confirm or with `--yes`; the old file is kept as `.bak`), and `--clear` removes it. It checks both names against the profile and Claude Desktop's saved environments, and names open sessions whose `PTC_ENV` differs. `ptc environments use --session <env>` (or `--clear`) applies to the current session only: it finds the session through `CLAUDE_CODE_HOST_SESSION_ID`, which Claude Desktop's Code tab sets, or `--session-id <id>` from a terminal. The override is kept in the config folder's `run/sessions/`, not in the profile; it survives a reconnect and is removed once the session is gone. `ptc environments which` shows each step for the current session, and `ptc environments` lists the entries and the saved environments. There is no MCP tool for this: a switch can start local servers with access to other folders, so it stays your action.
+
+The saved environment is found, read-only, in Claude Desktop's files on macOS (`claude-code-sessions/` and `ccd-session-presets.json` in its data folder; the file with the saved variables is never read). The session record must be for the folder the server runs in (`CLAUDE_PROJECT_DIR`), so a project can't borrow another folder's entry. Elsewhere, and in Claude Code in a terminal, step 2 is skipped. Names that match no environment, entries that match no saved environment, and an override or entry that wins over a different `PTC_ENV` are warned about in the log, the server instructions, at the top of `list_agents`, by the plugin when a session starts, and by `ptc environments`, `ptc integrations` and `ptc overview`. An unknown environment at the winning step still loads nothing.
+
 ### Overview: every integration and how it is reached
 
 `ptc overview` lists what Claude Code and Claude Desktop can use on this computer and how each is reached.
@@ -1014,7 +1034,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 
 ### Commands
 
-`ptc [serve]`, `init`, `integrations [list]` (or `agents`), `integrations add …`, `integrations replaces <name> [<connector>... | --none]`, `instances add …`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, all of the integration's sign-ins), `sites add|remove …`, `claude-connectors hide|show|keep|status|list` (`--json` for `status` and `list`; the plugin passes `--turned-off` / `--turned-on` connector ids), `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`, `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version` (`-v`). Output goes to stderr, since stdout is the MCP channel; `help`, `--version`, `overview` and `--json` output go to stdout.
+`ptc [serve]`, `init`, `integrations [list]` (or `agents`), `integrations add …`, `integrations replaces <name> [<connector>... | --none]`, `instances add …`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, all of the integration's sign-ins), `sites add|remove …`, `environments [list]`, `environments use "<Claude environment>" (<env> | --clear) [--yes]`, `environments use --session (<env> | --clear) [--session-id <id>]`, `environments which [--session-id <id>] [--json]`, `claude-connectors hide|show|keep|status|list` (`--json` for `status` and `list`; the plugin passes `--turned-off` / `--turned-on` connector ids), `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`, `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version` (`-v`). Output goes to stderr, since stdout is the MCP channel; `help`, `--version`, `overview` and `--json` output go to stdout.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 
@@ -1044,7 +1064,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the unit tests, 
 
 ## Releasing
 
-1. Bump `version` in `package.json`, both versions and the two icon URLs (`…/v<version>/branding/…`) in `server.json`, the version in `package-lock.json` (`npm install` updates it), the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments, and in those of `plugin/commands/connectors.md`), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
+1. Bump `version` in `package.json`, both versions and the two icon URLs (`…/v<version>/branding/…`) in `server.json`, the version in `package-lock.json` (`npm install` updates it), the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments, and in those of `plugin/commands/connectors.md` and `plugin/commands/environment.md`), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
 2. Merge that to `main`, then tag and push right away: `git tag v<version> && git push origin v<version>`. The plugin marketplace reads `main`, so until npm has the new version, a plugin that updates in between can't start.
 3. The `Release` workflow checks the tag, versions and CHANGELOG, runs the tests, then:
    - publishes to npm with provenance through trusted publishing (no npm token is stored);

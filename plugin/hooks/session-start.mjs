@@ -13,6 +13,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { defaultAppDir, environmentCheck } from './environment.mjs';
 
 export const VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 const MODES = ['hide', 'show', 'keep'];
@@ -62,13 +63,28 @@ const offer = (mode) =>
   `If they agree, run that command (with the Skill tool) before going on with their request. If they decline or don't answer, ` +
   `change nothing and leave the mode as it is; don't ask again in this session.`;
 
-/** The hook's output: the mode for the user and, unless it is hide, context that has Claude offer to switch. */
-export async function sessionStartOutput(env = process.env) {
+/** Warnings about how this session's environment is chosen, as one line; empty when there are none. */
+async function environmentWarnings(env, appDir) {
+  const check = await environmentCheck(env, configDir(env), appDir).catch(() => undefined);
+  if (!check?.warnings.length) return '';
+  return (
+    `Pro-Tool-Call loads environment ${check.environment} (${check.chosenBy}), with warnings: ${check.warnings.join('; ')}. ` +
+    `/pro-tool-call:environment which shows how it is chosen.`
+  );
+}
+
+/**
+ * The hook's output: the mode for the user and, unless it is hide, context that has Claude offer to switch; and any
+ * warning about how the session's environment is chosen, for both.
+ */
+export async function sessionStartOutput(env = process.env, appDir = defaultAppDir()) {
   const mode = await currentMode(env);
+  const warnings = await environmentWarnings(env, appDir);
+  const context = [mode === 'hide' ? '' : offer(mode), warnings ? `${warnings} Mention this to the user once, briefly.` : ''].filter(Boolean).join(' ');
   return {
-    systemMessage: MESSAGES[mode ?? 'none'],
+    systemMessage: [MESSAGES[mode ?? 'none'], warnings].filter(Boolean).join(' '),
     suppressOutput: true,
-    ...(mode === 'hide' ? {} : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: offer(mode) } }),
+    ...(context ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } } : {}),
   };
 }
 

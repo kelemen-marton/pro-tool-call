@@ -196,6 +196,7 @@ export function createServer(
     now = Date.now,
     plainStartup = true,
     activationNote,
+    environmentWarnings = [],
     localPrompts = [],
     standby,
     pool = new ConnectionPool(),
@@ -204,6 +205,8 @@ export function createServer(
     plainStartup?: boolean;
     /** Which environment is loaded (activation.ts), for the instructions. */
     activationNote?: string;
+    /** Problems with how the environment was chosen (activation.ts), at the top of list_agents. */
+    environmentWarnings?: readonly string[];
     /** Pro-Tool-Call's own prompts (connectors-prompt.ts), given the connected client's name. */
     localPrompts?: ReadonlyArray<(clientName: () => string | undefined) => LocalPrompt>;
     /** Hides the integrations while the claude.ai connectors are used instead (standby.ts). */
@@ -818,7 +821,8 @@ export function createServer(
     },
     async () => {
       try {
-        return { content: [{ type: 'text' as const, text: await describeSignIns(config, profiles, publicCard) }] };
+        const warnings = environmentWarnings.length ? `${environmentWarnings.map((w) => `Environment warning: ${w}.`).join('\n')}\n\n` : '';
+        return { content: [{ type: 'text' as const, text: warnings + (await describeSignIns(config, profiles, publicCard)) }] };
       } catch (err) {
         return errorResult(errorMessage(err));
       }
