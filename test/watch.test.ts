@@ -82,6 +82,26 @@ describe('watching a file', () => {
     }
   });
 
+  it('sees a change made while the folder watch is still starting', async () => {
+    // macOS starts a folder's events stream after watch() returns and misses what happens before; done many times
+    // at once, some of these changes fall into that gap there.
+    await Promise.all(
+      Array.from({ length: 20 }, async () => {
+        const dir = await folder();
+        const file = join(dir, 'profiles.json');
+        await writeFile(file, '{}');
+        let calls = 0;
+        const stop = watchForChanges(file, () => calls++, { settleMs: 10 });
+        try {
+          await writeFile(file, '{"changed": true}');
+          await until(() => calls > 0, 'the change');
+        } finally {
+          stop();
+        }
+      }),
+    );
+  });
+
   it('sees a change to what a symbolic link points to, in another folder', async (t) => {
     const target = join(await folder(), 'profiles.json');
     const link = join(await folder(), 'profiles.json');
