@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { join } from 'node:path';
 import { activate } from '../src/activation.ts';
 import { loadConfig, profileFileNote, setting } from '../src/config.ts';
 import { parseProfiles } from '../src/profiles.ts';
@@ -52,20 +53,21 @@ describe('the profile file', () => {
   const home = { XDG_CONFIG_HOME: '/cfg' };
   const exists = () => false;
   const file = (env: NodeJS.ProcessEnv) => loadConfig({ ...home, ...env }, exists).profilesFile;
+  const fallback = join('/cfg', 'pro-tool-call', 'integrations.json');
 
   it("comes only from the plugin's or the extension's option, never from a variable a project could set", () => {
     for (const installation of ['plugin', 'extension']) {
       assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '/mine.json' }), '/mine.json');
       // An empty option leaves the default, even when a project sets the name from before the rename.
-      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), '/cfg/pro-tool-call/integrations.json');
-      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '${user_config.profiles}', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), '/cfg/pro-tool-call/integrations.json');
+      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), fallback);
+      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '${user_config.profiles}', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), fallback);
     }
   });
 
   it('comes from PTC_PROFILES, else A2A_BRIDGE_PROFILES, for a plain launch', () => {
     assert.equal(file({ PTC_PROFILES: '/mine.json' }), '/mine.json');
     assert.equal(file({ A2A_BRIDGE_PROFILES: '/old.json' }), '/old.json');
-    assert.equal(file({}), '/cfg/pro-tool-call/integrations.json');
+    assert.equal(file({}), fallback);
   });
 
   it('is logged with what chose it, and with an ignored variable', () => {
