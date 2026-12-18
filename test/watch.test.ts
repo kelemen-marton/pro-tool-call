@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watch } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,6 +48,29 @@ describe('watching a file', () => {
     await writeFile(file, '{"after": true}');
     await sleep(150);
     assert.equal(calls, 3);
+  });
+
+  it('sees a change made before the folder\'s events start, and reports nothing when there is none', async () => {
+    const dir = await folder();
+    const file = join(dir, 'profiles.json');
+    const other = join(dir, 'other.json');
+    await writeFile(other, '{}');
+    // A folder watch whose events never come: what a change gets while the system's events are still starting.
+    const deaf = ((path: string, options: { persistent: boolean }) => watch(path, options, () => undefined)) as typeof watch;
+    let calls = 0;
+    let quiet = 0;
+    const stop = watchForChanges(file, () => calls++, { settleMs: 10, watchFolder: deaf });
+    const stopQuiet = watchForChanges(other, () => quiet++, { settleMs: 10, watchFolder: deaf });
+    try {
+      await writeFile(file, '{}');
+      await until(() => calls === 1, 'the write');
+      await sleep(1_200);
+      assert.equal(calls, 1, 'once');
+      assert.equal(quiet, 0, 'an unchanged file');
+    } finally {
+      stop();
+      stopQuiet();
+    }
   });
 
   it('polls where the folder is not there yet, and sees the file once it is', async () => {

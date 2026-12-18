@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A change to the connector mode or the profile file made just as Pro-Tool-Call starts watching it is no longer missed. On macOS the folder's file events start a moment after the watch does; the file is now looked at again 0.1, 1 and 5 seconds after.
+
 ## [0.13.2] - 2026-12-18
 
 ### Changed
