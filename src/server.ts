@@ -648,13 +648,15 @@ export function createServer(
         'Instead: get_agent_task checks a task without sending anything; list_agent_tasks finds an earlier conversation; ' +
         'get_agent_skills shows what an agent can do.\n' +
         'Parameters:\n' +
-        '- message (required): the text the agent gets, written as to a person.\n' +
-        '- agent: which agent; the default is marked above.\n' +
-        '- contextId: continue that conversation, with the same agent; leave it out to start a new one.\n' +
-        '- taskId: with contextId, answers a task in state input-required.\n' +
-        '- skill and input: a skill id from get_agent_skills, and for a skill with structured input the JSON its input schema asks for.\n' +
-        '- site: the site to act on, a hostname such as abc.atlassian.net; left out for an agent with several sites, the user is asked.\n' +
-        "Behaviour: the agent acts with the signed-in user's permissions and may create, edit or delete content; its changes are real. " +
+        `- message (required, text up to ${MAX_MESSAGE_CHARS} characters): written as to a person, e.g. "Summarise the open bugs in project KAN".\n` +
+        '- agent (default: the one marked above): a name from the list above.\n' +
+        "- contextId (from an earlier answer's metadata): continues that conversation, with the same agent and site; leave it out to start a new one.\n" +
+        '- taskId (only with contextId): answers that task when it is in state input-required; if it has ended, a new task starts in the same conversation.\n' +
+        `- skill (an id from get_agent_skills) and input (a JSON object of up to ${MAX_INPUT_CHARS} characters, matching that skill's input schema; only with skill).\n` +
+        "- site (a bare hostname, e.g. abc.atlassian.net, no https:// or path): must be one of the agent's sites; left out for an agent with several sites, " +
+        "the user is asked, or, where the client can't ask, the error lists the sites.\n" +
+        "Behaviour: the agent acts with the signed-in user's permissions and may create, edit or delete content; its changes are real and are not undone. " +
+        'Not idempotent: each call sends a new message, so after an error or a timeout check with get_agent_task before sending again. ' +
         `The first call to an OAuth agent may open a browser window to sign in (up to ${Math.round(config.loginTimeoutMs / 60_000)} minutes). ` +
         `If the agent is still working after ${Math.round(config.askTimeoutMs / 1000)} s, its task state comes back instead: follow it with get_agent_task and wait: true.\n` +
         `${ERRORS}\n` +
@@ -810,12 +812,14 @@ export function createServer(
         'MCP servers whose own tools are forwarded, and local servers with the command line they run, each with its sites and sign-in state ' +
         '(for Atlassian sign-ins also the cloud id, organization and account).\n' +
         "Instead: get_agent_skills for one agent's skill details and input schemas; list_agent_tasks for saved conversations.\n" +
-        'Parameters: none.\n' +
-        'Behaviour: reads saved sign-ins and fetches public agent cards; it never signs in, sends credentials or starts a server. ' +
+        'Parameters: none: it always lists every integration this server loaded; there is nothing to filter, page or choose.\n' +
+        'Behaviour: read-only and safe to repeat: it reads saved sign-ins and fetches public agent cards without credentials; ' +
+        'it never signs in, sends credentials, starts a server or changes anything. ' +
         "An MCP server's forwarded tools are called directly, as the separate <prefix>__<tool> tools this lists, never through these tools. " +
         `Sign-ins need no tool: the first call that needs one opens a browser window; to sign out, the user runs ${CLI_NAME} logout outside the chat.\n` +
         "Errors: an agent card that can't be fetched shows as skills: unavailable, with the reason, and the other integrations are still listed.\n" +
-        'Returns: one text block with a section per integration.',
+        "Returns: one text block, a section per integration: '- name (default): description', then indented lines for its skill names, " +
+        'its local command line, and its sign-in state per site: signed in (with the account), sign-in expired, or not signed in.',
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -838,13 +842,17 @@ export function createServer(
         'Next: pass its contextId (and taskId, for a task waiting for input) to ask_agent, or its taskId to get_agent_task. ' +
         'Instead: list_agents for the agents themselves.\n' +
         'Parameters, all optional and combinable:\n' +
-        "- agent, site: only that agent's, or that site's (a hostname such as abc.atlassian.net), conversations.\n" +
-        '- unfinished: true keeps those whose last task is still working or waiting for input.\n' +
-        '- refresh: false shows the saved states without asking the agents (default true: up to 10 unfinished tasks are refreshed).\n' +
-        '- limit: how many to show, 1-50 (default 20); there are no further pages, so narrow with the filters instead.\n' +
-        'Behaviour: reads the saved list; a refresh asks an agent only where a saved sign-in exists, and never signs in or changes a task.\n' +
+        "- agent (a name from list_agents, e.g. rovo): only that agent's conversations.\n" +
+        "- site (a bare hostname, e.g. abc.atlassian.net): only that site's conversations; a value that isn't a hostname is an error.\n" +
+        '- unfinished (boolean, default false): true keeps those whose last task is still working or waiting for input.\n' +
+        '- limit (integer 1-50, default 20): how many to show, applied after the filters; there are no further pages, so narrow with the filters instead.\n' +
+        '- refresh (boolean, default true): asks the agents for the state of up to 10 unfinished tasks among those shown; false shows the saved states, offline and instantly.\n' +
+        'The filters combine: agent: "rovo" with unfinished: true shows only Rovo conversations still open.\n' +
+        "Behaviour: read-only and safe to repeat: it reads the list saved on this computer, holding only this client's conversations; " +
+        'a refresh asks an agent only where a saved sign-in exists (4 at a time, so it can take a few seconds), and never signs in or changes a task.\n' +
         "Errors: a task that can't be refreshed keeps its saved state, marked could not refresh, with the reason; a site that isn't a hostname is an error.\n" +
-        'Returns: one text block with a line per conversation and its ids.',
+        "Returns: one text block, per conversation: '- agent @ site: \"title\"' (the start of its first message), then its contextId, " +
+        'and its last task with id, state and the time of that state.',
       inputSchema: {
         agent: agentFilter,
         site: siteFilter,
@@ -948,13 +956,14 @@ export function createServer(
         'Use it before ask_agent when the user wants a particular capability or a skill needs structured input, then pass the skill id (and input) to ask_agent. ' +
         'Instead: list_agents for an overview of all agents.\n' +
         'Parameters:\n' +
-        '- agent: whose card to read; the default is the one list_agents marks.\n' +
-        "- target: a sub-agent behind the agent's endpoint, to list its skills instead.\n" +
-        'There is no site parameter: skills are the same on every site.\n' +
-        `Behaviour: changes nothing; a card is reused for ${Math.round(config.cardTtlMs / 60_000)} minutes. ` +
-        'It may sign in, opening a browser window, when the agent serves its full card only to signed-in users.\n' +
+        '- agent (default: the one list_agents marks; e.g. rovo): whose card to read.\n' +
+        "- target (a sub-agent name from the agent's configured targets, e.g. billing): list that sub-agent's skills instead; an unknown name is an error.\n" +
+        'Leave both out for the default agent. There is no site parameter: skills are the same on every site.\n' +
+        `Behaviour: read-only and safe to repeat: a card is fetched once and reused for ${Math.round(config.cardTtlMs / 60_000)} minutes. ` +
+        'It signs in, opening a browser window, only when the agent serves its full card to signed-in users alone.\n' +
         `${ERRORS}\n` +
-        'Returns: the skills as text written by the agent, between <agent-answer> tags, then metadata lines.',
+        "Returns: per skill its id, name, description and tags, and for structured skills the input and output JSON Schemas, as text written by the agent " +
+        'between <agent-answer> tags; then metadata lines: agent, protocol, number of skills, and whether any takes structured input.',
       inputSchema: { agent: agentParam, target: targetParam },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -996,12 +1005,13 @@ export function createServer(
         'Fetch the current state and answer of an agent task by its taskId, such as one ask_agent returned while still running.\n' +
         'Instead: ask_agent to answer a task waiting for input; cancel_agent_task to stop one.\n' +
         'Parameters:\n' +
-        '- taskId (required): the opaque id from ask_agent or list_agent_tasks (not a Jira key).\n' +
-        "- agent: the task's agent, when it isn't the default.\n" +
-        `- wait: true waits until the task finishes or needs input, up to ${Math.round(config.askTimeoutMs / 1000)} s, then returns its state either way.\n` +
-        "- history: true also returns the task's messages (the user's and the agent's turns, oldest first, at most the newest 50).\n" +
-        '- site, target: only for a task not started here; the site and target a task was started with are remembered.\n' +
-        'Behaviour: reads only; it may sign in again if the saved sign-in expired.\n' +
+        '- taskId (required): the opaque id from ask_agent or list_agent_tasks; not a Jira key such as KAN-12.\n' +
+        "- agent (default: the default agent): the agent running the task; another agent doesn't know its id.\n" +
+        `- wait (boolean, default false): false returns the state now; true follows the task until it finishes or needs input, at most ${Math.round(config.askTimeoutMs / 1000)} s, ` +
+        'then returns its state either way, so call again to keep waiting.\n' +
+        "- history (boolean, default false): true adds the task's messages, the user's and the agent's turns, oldest first, at most the newest 50; without it, only the latest answer.\n" +
+        '- site, target: leave them out for a task started here, whose site and target are remembered; give them for a task started elsewhere.\n' +
+        `Behaviour: read-only and safe to repeat: it never changes the task. It signs in again only if the saved sign-in expired. With wait, one request stays open for up to ${Math.round(config.askTimeoutMs / 1000)} s.\n` +
         `${ERRORS}\n` +
         "Returns: two text blocks: a note on the state if any, the task's answer so far between <agent-answer> tags (and the history, if asked), " +
         'then metadata lines: agent, site, contextId, taskId and state (submitted, working, input-required, auth-required, completed, failed, canceled or rejected).',
@@ -1050,11 +1060,11 @@ export function createServer(
         'Use it when the user wants the agent to stop. Instead: forget_agent_conversation only drops a conversation from the saved list; ' +
         'get_agent_task checks progress.\n' +
         'Parameters:\n' +
-        '- taskId (required): the opaque id from ask_agent, get_agent_task or list_agent_tasks (not a Jira key).\n' +
-        "- agent: the task's agent, when it isn't the default.\n" +
-        '- site, target: only for a task not started here; the site and target a task was started with are remembered.\n' +
-        'Behaviour: the agent decides. It refuses a task that already ended, and work already done (such as created or edited items) is not undone. ' +
-        "A canceled task can't be resumed; canceling it again changes nothing.\n" +
+        '- taskId (required): the opaque id from ask_agent, get_agent_task or list_agent_tasks; not a Jira key such as KAN-12.\n' +
+        "- agent (default: the default agent): the agent running the task; another agent doesn't know its id.\n" +
+        '- site, target: leave them out for a task started here, whose site and target are remembered; give them for a task started elsewhere.\n' +
+        'Behaviour: irreversible: the agent decides whether to stop, refuses a task that already ended, and does not undo work already done ' +
+        "(such as created or edited items). A canceled task can't be resumed; canceling it again changes nothing.\n" +
         `${ERRORS} A refusal comes back the same way.\n` +
         'Returns: two text blocks: the task as the agent reports it after the request, between <agent-answer> tags, ' +
         'then metadata lines: agent, site, contextId, taskId and state (canceled once it stopped).',
@@ -1073,10 +1083,12 @@ export function createServer(
         'Remove saved conversations from the list that list_agent_tasks shows, to tidy it.\n' +
         'Instead: cancel_agent_task stops a running task; forgetting a conversation does not.\n' +
         'Parameters (pass contextId or finished, not both):\n' +
-        '- contextId: forget this one conversation (ids from list_agent_tasks).\n' +
-        '- finished: true forgets every conversation whose last task has ended (completed, failed, canceled or rejected) or that the agent no longer knows.\n' +
-        '- agent, site: narrow it to one agent, or one site (a hostname such as abc.atlassian.net).\n' +
-        'Behaviour: only the saved record on this computer goes, for good. The agent keeps its tasks (A2A cannot delete them) and a running task keeps running.\n' +
+        '- contextId (an id from list_agent_tasks): forget this one conversation.\n' +
+        '- finished (boolean): true forgets every conversation whose last task has ended (completed, failed, canceled or rejected) or that the agent no longer knows.\n' +
+        "- agent (a name from list_agents), site (a bare hostname, e.g. abc.atlassian.net): narrow either one to that agent's or site's conversations; " +
+        'e.g. finished: true with agent: "rovo" forgets only Rovo\'s ended conversations.\n' +
+        "Behaviour: irreversible, local only: the saved record on this computer goes for good, and only this client's. " +
+        'The agent keeps its tasks (A2A cannot delete them) and a running task keeps running; no sign-in or network call is needed.\n' +
         'Errors: passing both or neither of contextId and finished, an unknown contextId, or a site that is not a hostname, each with the reason.\n' +
         'Returns: the forgotten conversations, one line each, or a line saying there were none.',
       inputSchema: {
