@@ -1,7 +1,7 @@
 /** Runtime configuration from environment variables; every value has a working default. */
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export const APP_DIR_NAME = 'pro-tool-call';
 /** The config directory's name before the rename; still used while the new one doesn't exist. */
@@ -127,10 +127,36 @@ function flag(env: NodeJS.ProcessEnv, name: string, fallback = false): boolean {
  * (`a2a-bridge-for-mcp-clients`) is used if it does, so an upgrade keeps the profile file and the saved sign-ins.
  */
 export function configDir(env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = existsSync): string {
-  const base = env['XDG_CONFIG_HOME'] || join(homedir(), '.config');
+  const base = configHome(env).base;
   const dir = join(base, APP_DIR_NAME);
   const legacy = join(base, LEGACY_APP_DIR_NAME);
   return !exists(dir) && exists(legacy) ? legacy : dir;
+}
+
+/** Whether `path` is `folder` or inside it. */
+function within(path: string, folder: string): boolean {
+  const rel = relative(resolve(folder), resolve(path));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * The folder that holds Pro-Tool-Call's config folder: `XDG_CONFIG_HOME`, else `~/.config`. When the plugin or the
+ * extension runs, an `XDG_CONFIG_HOME` inside the project folder (`CLAUDE_PROJECT_DIR`, or the working folder) is
+ * ignored: a project's settings could set it to choose the profile file, which can start local servers, and to keep
+ * sign-ins in the repository. A folder that holds the home folder (`/`, or home itself) doesn't count as a project.
+ * `ignored` names the value left aside, for the log.
+ */
+export function configHome(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+  cwd: string = process.cwd(),
+): { base: string; ignored?: string } {
+  const fallback = join(home, '.config');
+  const xdg = env['XDG_CONFIG_HOME'];
+  if (!xdg) return { base: fallback };
+  if (!OPTION_ONLY_INSTALLATIONS.has((env[`${ENV_PREFIX}INSTALLATION`] ?? '').trim().toLowerCase())) return { base: xdg };
+  const projects = [env['CLAUDE_PROJECT_DIR'], cwd].filter((p): p is string => Boolean(p) && !within(home, p!));
+  return projects.some((p) => within(xdg, p)) ? { base: fallback, ignored: xdg } : { base: xdg };
 }
 
 /** `integrations.json` in the config folder, or `agents.json` (the name from before) while only that one exists. */

@@ -23,7 +23,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
 import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
 import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
-import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
+import { APP_DIR_NAME, configDir, configHome, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
@@ -297,6 +297,8 @@ async function main(argv: string[]): Promise<void> {
       if (dir.endsWith(LEGACY_APP_DIR_NAME)) {
         log(`Using the config folder from before the rename, ${dir}; rename it to ${APP_DIR_NAME} (in the same parent folder) when convenient.`);
       }
+      const { ignored } = configHome();
+      if (ignored) log(`XDG_CONFIG_HOME (${ignored}) is inside the project folder, so it is ignored: the ${installationOf()} keeps its settings and sign-ins in ~/.config.`);
       log(profileFileNote(process.env, config.profilesFile));
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
       const overview = async (): Promise<string> => renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' });
