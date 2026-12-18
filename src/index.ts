@@ -23,7 +23,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
 import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
 import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
-import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, withProfileSettings, type Config } from './config.ts';
+import { APP_DIR_NAME, chosenProfilesFile, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
@@ -272,7 +272,7 @@ async function main(argv: string[]): Promise<void> {
   const loggingFromEnv = config.logPayloads;
   config = withProfileSettings(config, profiles);
   if (config.logPayloads) {
-    log(`Request logging is on (${loggingFromEnv ? 'PTC_LOG_PAYLOADS' : `"logPayloads" in ${config.profilesFile}`}): every message sent to an agent is written to this log.`);
+    log(`Request logging is on (${loggingFromEnv ? setting(process.env, 'LOG_PAYLOADS').variable : `"logPayloads" in ${config.profilesFile}`}): every message sent to an agent is written to this log.`);
   }
   checkEnvironments(profiles, config.profilesFile);
   if (profiles.localServersSkipped) log(`Note: ${profiles.localServersSkipped}.`);
@@ -297,6 +297,7 @@ async function main(argv: string[]): Promise<void> {
       if (dir.endsWith(LEGACY_APP_DIR_NAME)) {
         log(`Using the config folder from before the rename, ${dir}; rename it to ${APP_DIR_NAME} (in the same parent folder) when convenient.`);
       }
+      log(profileFileNote(process.env, config.profilesFile));
       if (!existsSync(config.profilesFile)) log(`No profile file at ${config.profilesFile}, so only the built-in Rovo agent is loaded; "${CLI_NAME} init" writes a starter file to edit.`);
       const overview = async (): Promise<string> => renderOverview(await collectOverview({ skills: false }), { compact: true, format: 'markdown' });
       // Connections shared across reloads: an integration a reload leaves as it was keeps them (pool.ts).

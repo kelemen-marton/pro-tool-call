@@ -267,7 +267,9 @@ export async function collectOverview(
     if (!record && !fromConfig && inst.client === 'code' && !setting(codeEnv as NodeJS.ProcessEnv, 'ENV').value && shellEnv.value) {
       notes.push(`${inst.where}: environment from this shell's ${shellEnv.variable}, assuming Claude Code starts with the same.`);
     }
-    const file = record?.profilesFile ?? setting(inst.env as NodeJS.ProcessEnv, 'PROFILES').value ?? setting(env, 'PROFILES').value ?? defaultProfilesFile(configDir(env));
+    // The plugin and the extension take the profile file from their option only; a plain launch also from the shell.
+    const shellFile = inst.installation === 'plain' ? setting(env, 'PROFILES').value : undefined;
+    const file = record?.profilesFile ?? setting(inst.env as NodeJS.ProcessEnv, 'PROFILES').value ?? shellFile ?? defaultProfilesFile(configDir(env));
     let profiles: Profiles;
     try {
       if (!loaded.has(file)) loaded.set(file, loadProfiles(file));

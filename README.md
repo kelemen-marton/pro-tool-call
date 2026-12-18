@@ -288,7 +288,7 @@ A2A has no core field for choosing a skill yet ([a2aproject/A2A#1989](https://gi
 
 Everything Pro-Tool-Call connects to is an **integration**: an A2A agent (Rovo, your own agents), a remote MCP server whose tools it forwards (plain mode), or a local MCP server it starts. Each is one entry under `"integrations"` in the profile file, with its sites, and environments choose which load. Files and commands from before this name keep working: `"agents"` as the key (not both in one file), `agents.json` as the file while there is no `integrations.json`, and `ptc agents` / `agents add`. Sign-ins are stored by each entry's name, so the new names need no migration.
 
-The profile file is `~/.config/pro-tool-call/integrations.json`. Use `PTC_PROFILES` to point elsewhere. Without the file, only the built-in Rovo agent is loaded (Pro-Tool-Call says so in its log). Pro-Tool-Call never writes this file on its own: `ptc init` writes a starter one with the Rovo agent and the `terminalClients` list, and it never overwrites an existing file.
+The profile file is `~/.config/pro-tool-call/integrations.json`. There is one per user: environments, not other files, choose what loads per project. To keep it elsewhere, set the plugin's or the extension's **Profile file** option, or `PTC_PROFILES` where you register Pro-Tool-Call (at user level, never in a project's settings). The plugin and the extension take it from their option only, so a project's settings can't choose another file. Pro-Tool-Call logs which file it uses and what chose it. Without the file, only the built-in Rovo agent is loaded (Pro-Tool-Call says so in its log). Pro-Tool-Call never writes this file on its own: `ptc init` writes a starter one with the Rovo agent and the `terminalClients` list, and it never overwrites an existing file.
 `ptc integrations` lists what's configured.
 
 **Edits apply while it runs.** Pro-Tool-Call watches its profile file. After an edit (by hand, or with
@@ -981,7 +981,7 @@ Each variable also works under its name from before the rename (`A2A_BRIDGE_` in
 | Variable | Default |
 | --- | --- |
 | `XDG_CONFIG_HOME` | `~/.config` (base of the config folder) |
-| `PTC_PROFILES` | `$XDG_CONFIG_HOME/pro-tool-call/integrations.json` (missing file = Rovo only) |
+| `PTC_PROFILES` | `$XDG_CONFIG_HOME/pro-tool-call/integrations.json` (missing file = Rovo only). The plugin and the extension pass their **Profile file** option here and read nothing else, not even `A2A_BRIDGE_PROFILES` |
 | `PTC_CREDENTIALS_DIR` | `$XDG_CONFIG_HOME/pro-tool-call/credentials` |
 | `PTC_USER_SITES` | `$XDG_CONFIG_HOME/pro-tool-call/user-sites.json` (sites added with `add_site` or `sites add`) |
 | `PTC_CALLBACK_PORT` | `33418` (changing it re-registers dynamically registered clients) |
