@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watch } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -79,6 +80,62 @@ describe('watching a file', () => {
       await until(() => calls > seen, 'the file in the new folder');
     } finally {
       stop();
+    }
+  });
+
+  it('sees a change made while the folder watch is still starting', async () => {
+    // macOS starts a folder's events stream after watch() returns and misses what happens before; done many times
+    // at once, some of these changes fall into that gap there.
+    await Promise.all(
+      Array.from({ length: 20 }, async () => {
+        const dir = await folder();
+        const file = join(dir, 'profiles.json');
+        await writeFile(file, '{}');
+        let calls = 0;
+        const stop = watchForChanges(file, () => calls++, { settleMs: 10 });
+        try {
+          await writeFile(file, '{"changed": true}');
+          await until(() => calls > 0, 'the change');
+        } finally {
+          stop();
+        }
+      }),
+    );
+  });
+
+  it('reports a change once, whether its event comes late or never, and nothing when there is none', async () => {
+    const dir = await folder();
+    const file = join(dir, 'profiles.json');
+    const other = join(dir, 'other.json');
+    await writeFile(other, '{}');
+    // A folder watch whose events never come: what a change gets while the system's events are still starting.
+    const deaf = ((path: string, options: { persistent: boolean }) => watch(path, options, () => undefined)) as typeof watch;
+    // One whose event for the change comes only after a startup check has already reported it: the test sends it.
+    let late: ((event: string, name: string | null) => void) | undefined;
+    const slow = ((path: string, options: { persistent: boolean }, listener: (event: string, name: string | null) => void) => {
+      late = listener;
+      return watch(path, options, () => undefined);
+    }) as typeof watch;
+    let deafCalls = 0;
+    let slowCalls = 0;
+    let quiet = 0;
+    const lateFile = join(dir, 'late.json');
+    const stops = [
+      watchForChanges(file, () => deafCalls++, { settleMs: 10, watchFolder: deaf }),
+      watchForChanges(lateFile, () => slowCalls++, { settleMs: 10, watchFolder: slow }),
+      watchForChanges(other, () => quiet++, { settleMs: 10, watchFolder: deaf }),
+    ];
+    try {
+      await writeFile(file, '{}');
+      await writeFile(lateFile, '{}');
+      await until(() => deafCalls === 1 && slowCalls === 1, 'the writes');
+      late!('change', 'late.json');
+      await sleep(1_200);
+      assert.equal(deafCalls, 1, 'no event: once');
+      assert.equal(slowCalls, 1, 'a late event: once');
+      assert.equal(quiet, 0, 'an unchanged file');
+    } finally {
+      for (const stop of stops) stop();
     }
   });
 

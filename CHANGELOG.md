@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An edit to the profile file or `claude-connectors.json` right as Pro-Tool-Call started watching it (at start-up, or after its folder was replaced) could go unnoticed on macOS, whose folder events begin a moment after the watch does. The file is now checked a few times in the first seconds of each watch.
+
 ## [0.13.2] - 2026-12-18
 
 ### Changed
