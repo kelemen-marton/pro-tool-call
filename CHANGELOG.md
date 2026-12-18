@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The server instructions and `list_agents` say how sign-in works (on first use, no tool needed), that signing out is the user's step outside the chat (`ptc logout`), and that an MCP server's forwarded tools are called directly as `<prefix>__<tool>`, not through the A2A tools.
+
 ### Fixed
 
 - The plugin and the Claude Desktop extension take the profile file only from their **Profile file** option. With the option empty, a project's settings could still choose another file through `A2A_BRIDGE_PROFILES`, the name from before the rename; it is now ignored there, with a note in the log. A plain launch still reads `PTC_PROFILES` (or the old name) where it is registered. The log says which profile file is used and what chose it.

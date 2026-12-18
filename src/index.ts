@@ -23,7 +23,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
 import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
 import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
-import { APP_DIR_NAME, chosenProfilesFile, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
+import { APP_DIR_NAME, configDir, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
 import { helpText } from './help.ts';
