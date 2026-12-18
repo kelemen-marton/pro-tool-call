@@ -7,6 +7,9 @@
  * A folder watch doesn't see changes made while it is still starting: on macOS the events stream starts on
  * another thread after `watch()` returns, and misses what happens before it runs, up to a second or so under load.
  * So the file and its folder are checked a few times after each watch starts (STARTUP_CHECKS_MS).
+ *
+ * A change is reported only if the file or its folder differs from when it was last reported (or first watched),
+ * so a change seen twice, by a startup check and by its own late event, is reported once.
  */
 import { lstatSync, statSync, unwatchFile, watch, watchFile, type FSWatcher } from 'node:fs';
 import { basename, dirname } from 'node:path';
@@ -23,10 +26,12 @@ export interface WatchOptions {
   pollMs?: number;
   /** false: poll only (for tests). */
   events?: boolean;
+  /** What watches the folder (for tests: events that come late, or never). */
+  watchFolder?: typeof watch;
 }
 
 /** Calls `onChange` a moment after `file` changes. Returns a function that stops watching. */
-export function watchForChanges(file: string, onChange: () => void, { settleMs = 300, pollMs = FALLBACK_POLL_MS, events = true }: WatchOptions = {}): () => void {
+export function watchForChanges(file: string, onChange: () => void, { settleMs = 300, pollMs = FALLBACK_POLL_MS, events = true, watchFolder = watch }: WatchOptions = {}): () => void {
   const folder = dirname(file);
   const name = basename(file);
   let timer: NodeJS.Timeout | undefined;
@@ -35,8 +40,8 @@ export function watchForChanges(file: string, onChange: () => void, { settleMs =
   let polling = false;
   let stopped = false;
   let checks: NodeJS.Timeout[] = [];
-  /** The folder and the file as last seen, to tell whether a startup check found a change. */
-  let seen = '';
+  /** The folder and the file when last reported, or when first watched: what a change is told by. */
+  let seen: string | undefined;
 
   const folderId = (): string | undefined => {
     try {
@@ -48,8 +53,8 @@ export function watchForChanges(file: string, onChange: () => void, { settleMs =
   };
   const state = (): string => {
     try {
-      const { ino, size, mtimeMs } = statSync(file);
-      return `${folderId()}/${ino}:${size}:${mtimeMs}`;
+      const { ino, size, mtimeMs, ctimeMs } = statSync(file);
+      return `${folderId()}/${ino}:${size}:${mtimeMs}:${ctimeMs}`;
     } catch {
       return `${folderId()}/-`;
     }
@@ -63,7 +68,12 @@ export function watchForChanges(file: string, onChange: () => void, { settleMs =
     timer = setTimeout(() => {
       // The folder replaced or removed since it was watched: watch the one there now, or poll.
       if (!polling && folderId() !== watched) start();
-      else seen = state();
+      else {
+        const now = state();
+        // Already reported: a startup check saw it before its own event came.
+        if (now === seen) return;
+        seen = now;
+      }
       onChange();
     }, settleMs);
     timer.unref();
@@ -87,11 +97,11 @@ export function watchForChanges(file: string, onChange: () => void, { settleMs =
       // Not there yet: its folder sees it created.
     }
     watched = folderId();
-    if (!events || link || !watched) return poll();
     // Before the watch starts, so that a change it misses while starting shows as a difference.
     seen = state();
+    if (!events || link || !watched) return poll();
     try {
-      watcher = watch(folder, { persistent: false }, (_event, changedName) => {
+      watcher = watchFolder(folder, { persistent: false }, (_event, changedName) => {
         // Some systems don't say which file changed. The folder's own name comes with any file added to it, and
         // with the folder removed or replaced, which is the case that matters.
         if (changedName === null || changedName === name || (changedName === basename(folder) && folderId() !== watched)) changed();
