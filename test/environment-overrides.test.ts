@@ -484,8 +484,8 @@ describe('environment overrides: the running server', () => {
       assert.match(out.log, /This session's environment override changed: integrations now beta/);
       const listed = (await client.callTool({ name: 'list_agents', arguments: {} })) as CallToolResult;
       assert.match((listed.content[0] as { text: string }).text, /^Environment warning: PTC_ENV is work; this session's override chooses other\./);
-      const record = (await runningServers(env)).find((r) => r.session === SESSION);
-      assert.equal(record?.chosenBy, 'session');
+      // The record is written after the switch, so it can lag what the tools already show.
+      await until(async () => (await runningServers(env)).find((r) => r.session === SESSION)?.chosenBy === 'session', 'the record');
       await clearOverride(SESSION, env);
       await until(async () => (await connects()) === 'alpha__connect', 'the override removed');
       await write({ 'my-app [local]': 'third' });
