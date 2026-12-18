@@ -86,12 +86,12 @@ interface PtcInstallation {
   /** Where it is configured, for notes. */
   where: string;
   state: State;
-  /** `PTC_ENV`, `PTC_PROFILES` and `PTC_ENABLED` as its configuration sets them (unset: not set there). */
+  /** `PTC_ENV`, `PTC_PROFILES`, `PTC_ENABLED` and `PTC_DEFAULT_ENV` as its configuration sets them (unset: not set there). */
   env: Json;
 }
 
 const MAX_INSTALLATIONS = 10;
-const ENV_KEYS = ['ENV', 'ENABLED', 'PROFILES'].flatMap((k) => [`PTC_${k}`, `A2A_BRIDGE_${k}`]);
+const ENV_KEYS = [...['ENV', 'ENABLED', 'PROFILES'].flatMap((k) => [`PTC_${k}`, `A2A_BRIDGE_${k}`]), 'PTC_DEFAULT_ENV'];
 
 /**
  * The Pro-Tool-Call settings an installation's configuration sets: strings only. A profile file is taken only from the
@@ -191,7 +191,7 @@ export async function collectOverview(
         client: 'code',
         where: 'the plugin',
         state,
-        env: ptcEnv({ PTC_ENV: options['environment'], PTC_PROFILES: options['profiles'] }, true),
+        env: ptcEnv({ PTC_DEFAULT_ENV: options['environment'], PTC_PROFILES: options['profiles'] }, true),
       });
       continue;
     }
@@ -243,7 +243,7 @@ export async function collectOverview(
     const state: State = settings?.['isEnabled'] === true ? 'on' : settings?.['isEnabled'] === false ? 'off' : '?';
     if (manifest['name'] === APP_NAME) {
       const config = obj(settings?.['userConfig']);
-      installations.push({ installation: 'extension', client: 'desktop', where: 'the Desktop extension', state, env: ptcEnv({ PTC_ENV: config['environment'], PTC_PROFILES: config['profiles'] }, true) });
+      installations.push({ installation: 'extension', client: 'desktop', where: 'the Desktop extension', state, env: ptcEnv({ PTC_DEFAULT_ENV: config['environment'], PTC_PROFILES: config['profiles'] }, true) });
       continue;
     }
     const name = cleanName(manifest['display_name']) ?? cleanName(manifest['name']);
@@ -259,7 +259,9 @@ export async function collectOverview(
   for (const inst of installations.slice(0, MAX_INSTALLATIONS)) {
     const recordAt = unused.findIndex((r) => r.installation === inst.installation && (clientOf(r.client) ?? inst.client) === inst.client);
     const record = recordAt >= 0 ? unused.splice(recordAt, 1)[0] : undefined;
-    const fromConfig = setting(inst.env as NodeJS.ProcessEnv, 'ENV').value;
+    // A variable in the entry's own env replaces an inherited one; the plugin's and the extension's option is only a default.
+    const fromConfig = setting(inst.env as NodeJS.ProcessEnv, 'ENV', { installationDefault: false }).value;
+    const configDefault = setting(inst.env as NodeJS.ProcessEnv, 'ENV').value;
     // Claude Code passes its settings' env, and its own environment, to the servers it starts.
     const inherited = inst.client === 'code' ? (setting(codeEnv as NodeJS.ProcessEnv, 'ENV').value ?? shellEnv.value) : undefined;
     if (!record && !fromConfig && inst.client === 'code' && !setting(codeEnv as NodeJS.ProcessEnv, 'ENV').value && shellEnv.value) {
@@ -275,7 +277,7 @@ export async function collectOverview(
       notes.push(`${inst.where}: its profile file can't be read; "${CLI_NAME} integrations" says why.`);
       continue;
     }
-    const environment = record ? record.environment : (fromConfig ?? inherited);
+    const environment = record ? record.environment : (fromConfig ?? inherited ?? configDefault);
     const enabled = setting(inst.env as NodeJS.ProcessEnv, 'ENABLED').value;
     const activation: Activation = activate(profiles, {
       ...(environment ? { PTC_ENV: environment } : {}),

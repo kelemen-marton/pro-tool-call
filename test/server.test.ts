@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { loadConfig } from '../src/config.ts';
+import { DEFAULT_ENV_PREFIX, INSTALLATION_DEFAULTS, loadConfig } from '../src/config.ts';
 import { parseProfiles } from '../src/profiles.ts';
 import { createServer } from '../src/server.ts';
 import { helpText, TOOLS } from '../src/help.ts';
@@ -83,7 +83,9 @@ describe('MCP server', () => {
     const { readFile } = await import('node:fs/promises');
     // Variables are read in config.ts, and in activation.ts for the environment, as setting(env, '<name>') (or positiveInt, flag): PTC_<name>.
     const config = (await Promise.all(['config', 'activation'].map((f) => readFile(new URL(`../src/${f}.ts`, import.meta.url), 'utf8')))).join('\n');
-    const fromCode = [...new Set([...config.matchAll(/(?:setting|positiveInt|flag)\(env, '([A-Z_]+)'/g)].map((m) => `PTC_${m[1]}`))].sort();
+    const read = [...new Set([...config.matchAll(/(?:setting|positiveInt|flag)\(env, '([A-Z_]+)'/g)].map((m) => m[1]!))];
+    // Plus PTC_DEFAULT_<name>, an installation's default, for the settings that can have one.
+    const fromCode = [...read.map((n) => `PTC_${n}`), ...[...INSTALLATION_DEFAULTS].map((n) => `${DEFAULT_ENV_PREFIX}${n}`)].sort();
     assert.ok(fromCode.length >= 10, fromCode.join(', '));
     const server = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8')) as {
       packages: Array<{ environmentVariables: Array<{ name: string }> }>;

@@ -159,7 +159,7 @@ the settings empty and make the choices in the profile file, which both read:
 
 - **Profile file:** empty means `~/.config/pro-tool-call/integrations.json`.
 - **Environment:** empty means the profile's `default` environment, or every integration without one
-  (see [Environments](#environments-which-integrations-load-where)).
+  (see [Environments](#environments-which-integrations-load-where)). A project's `PTC_ENV` wins over it.
 - **Request logging:** `"logPayloads": true` at the top of the profile file turns it on; an unticked box leaves it on.
 
 A setting filled in on one client is then an override for that client only, such as `all` for the environment.
@@ -811,7 +811,7 @@ Sign-ins and cached tool lists belong to an integration and site, not to an envi
 
 `ptc integrations` lists each environment with its description and what it selects. Pro-Tool-Call's server instructions name the active environment and the others, with their descriptions, so the model can say when a request may need another environment. Selectors that match nothing are logged at startup. If the default agent is inactive, the first active A2A agent becomes the default. The CLI (`login`, `logout`, `integrations`) always sees every integration.
 
-**Where to set them.** Register Pro-Tool-Call once, at user level, and set the variables per project without touching that registration, where the client passes its environment on to MCP servers. In Claude Code it does: a project's `.claude/settings.json` (or `settings.local.json`) can say `{ "env": { "PTC_ENV": "payments" } }`. Don't forward them with `${VAR}` in the registration, which only sees the shell Claude Code started from. Claude Desktop passes a server only its registration's `env`, so there the environment is set in `claude_desktop_config.json` and applies to every chat. Load each service either through Pro-Tool-Call or with its own connector, never both: the model would see two tool sets for it.
+**Where to set them.** Register Pro-Tool-Call once, at user level, and set the variables per project without touching that registration, where the client passes its environment on to MCP servers. In Claude Code it does: a project's `.claude/settings.json` (or `settings.local.json`) can say `{ "env": { "PTC_ENV": "payments" } }`. This wins over the plugin's **Environment** option, which the plugin passes as `PTC_DEFAULT_ENV`, but not over a `PTC_ENV` in a registration's own `env` block: Claude Code puts that over the variables it passes on. Don't forward them with `${VAR}` in the registration, which only sees the shell Claude Code started from. Claude Desktop passes a server only its registration's `env`, so there the environment is set in `claude_desktop_config.json` and applies to every chat. Load each service either through Pro-Tool-Call or with its own connector, never both: the model would see two tool sets for it.
 
 ### Overview: every integration and how it is reached
 
@@ -993,7 +993,8 @@ Each variable also works under its name from before the rename (`A2A_BRIDGE_` in
 | `PTC_SESSION_TITLES` | on. `0` saves no message text in saved conversations (see [Conversations](#conversations-and-task-lifecycle)) |
 | `PTC_LOG_PAYLOADS` | off. `1` logs every JSON-RPC request (or MCP tool call) sent to an integration; so does `"logPayloads": true` in the profile file. See [Inspecting what is sent](#inspecting-what-is-sent) |
 | `PTC_ENABLED` | `true`. `false` loads no integrations (see [Environments](#environments-which-integrations-load-where)) |
-| `PTC_ENV` | `default` if the profile defines it, else every integration loads; `all` loads every integration and site |
+| `PTC_ENV` | `PTC_DEFAULT_ENV`, else `default` if the profile defines it, else every integration loads; `all` loads every integration and site |
+| `PTC_DEFAULT_ENV`, `PTC_DEFAULT_LOG_PAYLOADS` | unset. Used when `PTC_ENV` or `PTC_LOG_PAYLOADS` isn't set: the plugin and the Claude Desktop extension pass their **Environment** and **Log requests** options here, so a project's own variables still win |
 | `PTC_LOCAL_SERVERS` | off. On Windows, `1` allows local servers (see [Local servers](#local-servers)); elsewhere the profile file's owner decides |
 | `PTC_INSTALLATION` | `plain`. The plugin sets `plugin` and the Claude Desktop extension `extension`, so [`overview`](#overview-every-integration-and-how-it-is-reached) can tell which installation a running server is |
 | `PTC_SECRET_*` | Secrets referenced by profiles |

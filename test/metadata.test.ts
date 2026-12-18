@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
-import { setting } from '../src/config.ts';
+import { DEFAULT_ENV_PREFIX, INSTALLATION_DEFAULTS, setting } from '../src/config.ts';
 import { TOOLS } from '../src/help.ts';
 import { ICON_SVG } from '../src/icon.ts';
 import { APP_NAME, DESCRIPTION, DISPLAY_NAME, ICONS, REPOSITORY_URL, VERSION } from '../src/meta.ts';
@@ -75,7 +75,8 @@ describe('release metadata', () => {
     const sources = await Promise.all(['config', 'activation'].map((f) => readFile(new URL(`../src/${f}.ts`, import.meta.url), 'utf8')));
     for (const { name } of server.packages[0].environmentVariables) {
       assert.match(name, /^PTC_/);
-      const setting = name.slice('PTC_'.length);
+      // PTC_DEFAULT_<name>: an installation's default for a setting read as above.
+      const setting = name.startsWith(DEFAULT_ENV_PREFIX) && INSTALLATION_DEFAULTS.has(name.slice(DEFAULT_ENV_PREFIX.length)) ? name.slice(DEFAULT_ENV_PREFIX.length) : name.slice('PTC_'.length);
       assert.ok(sources.some((s) => s.includes(`'${setting}'`)), `${name} is not read by src/config.ts or src/activation.ts`);
     }
   });
