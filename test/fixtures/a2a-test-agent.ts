@@ -40,6 +40,15 @@ export interface TestAgent {
   cardFetches(): number;
   /** How often the OAuth endpoint's card (behind the token) was fetched. */
   oauthCardFetches(): number;
+  /** How many JSON-RPC requests (POSTs) the agent has received. */
+  rpcCalls(): number;
+  /**
+   * How many event streams the agent has started writing. A re-attached stream (SubscribeToTask) writes the task
+   * first, once it already listens for the task's events.
+   */
+  streamsOpened(): number;
+  /** Lets every waiting "slow" task finish, and resolves once they have. */
+  finishSlow(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -64,11 +73,33 @@ const agentMessage = (text: string, taskId: string, contextId: string): Message 
   referenceTaskIds: [],
 });
 
-class TestExecutor implements AgentExecutor {
-  readonly #slowMs: number;
+/** "slow" tasks stay working until the test lets them finish: no clock decides whether a call sees them running. */
+class SlowGate {
+  #waiting: Array<() => void> = [];
+  #finishing: Array<Promise<void>> = [];
 
-  constructor(slowMs: number) {
-    this.#slowMs = slowMs;
+  /** Waits for finish; `done` settles once the task has published its result. */
+  hold(): { released: Promise<void>; done: (finished: Promise<void>) => void } {
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    this.#waiting.push(release);
+    return { released, done: (finished) => void this.#finishing.push(finished) };
+  }
+
+  async finish(): Promise<void> {
+    const waiting = this.#waiting.splice(0);
+    for (const release of waiting) release();
+    // Each released task reports its own completion; wait until all have.
+    while (this.#finishing.length < waiting.length) await new Promise((r) => setImmediate(r));
+    await Promise.all(this.#finishing.splice(0));
+  }
+}
+
+class TestExecutor implements AgentExecutor {
+  readonly #slow: SlowGate;
+
+  constructor(slow: SlowGate) {
+    this.#slow = slow;
   }
 
   cancelTask = async (): Promise<void> => {};
@@ -179,8 +210,13 @@ class TestExecutor implements AgentExecutor {
       status(TaskState.TASK_STATE_INPUT_REQUIRED, 'Which project key should I use?');
       return;
     } else if (has('slow')) {
-      await sleep(this.#slowMs);
+      const { released, done } = this.#slow.hold();
+      await released;
       chunk(id, 'Finally done', false, true);
+      status(TaskState.TASK_STATE_COMPLETED);
+      // Let the request handler store the events before the test asks for the task.
+      done(new Promise((r) => setImmediate(r)));
+      return;
     } else if (has('fail')) {
       status(TaskState.TASK_STATE_FAILED, 'Simulated failure: backend unavailable');
       return;
@@ -257,14 +293,17 @@ function card(url: string, { extended = false } = {}): AgentCard {
   };
 }
 
-/** Starts the agent on a free loopback port. `slowMs` sets how long the "slow" scenario takes. */
+/** Starts the agent on a free loopback port. A "slow" message stays working until `finishSlow`. */
 /** An OAuth-protected endpoint (`/oauth`): RFC 9728 metadata naming `issuer`, and a token check. */
 export interface TestAgentOAuth {
   issuer: string;
   isValid(token: string): boolean;
 }
 
-export async function startTestAgent({ slowMs = 1_500, oauth }: { slowMs?: number; oauth?: TestAgentOAuth } = {}): Promise<TestAgent> {
+export async function startTestAgent({ oauth }: { oauth?: TestAgentOAuth } = {}): Promise<TestAgent> {
+  const slow = new SlowGate();
+  let rpcCalls = 0;
+  let streamsOpened = 0;
   const app = express();
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -273,9 +312,21 @@ export async function startTestAgent({ slowMs = 1_500, oauth }: { slowMs?: numbe
   const traceparents: string[] = [];
   let cardFetches = 0;
   let oauthCardFetches = 0;
-  app.use((req, _res, next) => {
+  app.use((req, res, next) => {
     if (req.method === 'GET' && req.path === `/${AGENT_CARD_PATH}`) cardFetches++;
     const header = req.get('traceparent');
+    if (req.method === 'POST') {
+      rpcCalls++;
+      const write = res.write.bind(res) as (...args: unknown[]) => boolean;
+      let counted = false;
+      res.write = ((...args: unknown[]) => {
+        if (!counted && /event-stream/.test(String(res.getHeader('content-type') ?? ''))) {
+          counted = true;
+          streamsOpened++;
+        }
+        return write(...args);
+      }) as typeof res.write;
+    }
     if (req.method === 'POST' && header) traceparents.push(header);
     next();
   });
@@ -302,7 +353,7 @@ export async function startTestAgent({ slowMs = 1_500, oauth }: { slowMs?: numbe
     const handler = new DefaultRequestHandler(
       publicCard,
       new InMemoryTaskStore(),
-      new TestExecutor(slowMs),
+      new TestExecutor(slow),
       undefined,
       undefined,
       undefined,
@@ -344,6 +395,9 @@ export async function startTestAgent({ slowMs = 1_500, oauth }: { slowMs?: numbe
     traceparents,
     cardFetches: () => cardFetches,
     oauthCardFetches: () => oauthCardFetches,
+    rpcCalls: () => rpcCalls,
+    streamsOpened: () => streamsOpened,
+    finishSlow: () => slow.finish(),
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();
