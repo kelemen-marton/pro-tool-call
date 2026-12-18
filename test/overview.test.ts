@@ -196,6 +196,21 @@ describe('overview', () => {
     assert.equal(find(variants, 'jira-irt', /plugin/), undefined);
   });
 
+  it("reads the plugin's profile file from its option only, never from the shell", async () => {
+    await computer();
+    const other = join(dir, 'other.json');
+    await put(other, { integrations: { 'other-agent': { preset: 'rovo', sites: ['o.atlassian.net'] } } });
+    env['PTC_PROFILES'] = other;
+    try {
+      const { variants } = await overview();
+      assert.ok(find(variants, 'rovo', 'via PTC [default] plugin (not running)'));
+      assert.ok(find(variants, 'other-agent', /^via PTC \[all @ other\.json\] \(not running\)$/), 'a plain launch still reads the shell');
+      assert.equal(find(variants, 'other-agent', /plugin|extension/), undefined);
+    } finally {
+      delete env['PTC_PROFILES'];
+    }
+  });
+
   it('reports an installation whose environment comes from the shell, or whose profile file is broken', async () => {
     await computer({ pluginConfigs: {} });
     env['PTC_ENV'] = 'irt';

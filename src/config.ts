@@ -50,6 +50,36 @@ export function setting(
   return { value: undefined, variable: `${ENV_PREFIX}${name}` };
 }
 
+/** The installations whose own Profile file option alone chooses the profile file. */
+const OPTION_ONLY_INSTALLATIONS: ReadonlySet<string> = new Set(['plugin', 'extension']);
+
+/**
+ * The profile file the environment chooses, if any, and what chose it. There is one profile file per user, and a
+ * project's settings must not pick another (it can start local servers). Claude Code passes a project's `env` on to
+ * the servers it starts, but the plugin and the extension always pass their option as `PTC_PROFILES`, which replaces a
+ * project's: for them only that variable counts, never `A2A_BRIDGE_PROFILES`, which a project could still set. A plain
+ * launch reads `PTC_PROFILES`, else `A2A_BRIDGE_PROFILES`, set where it is registered.
+ */
+export function chosenProfilesFile(env: NodeJS.ProcessEnv): { value: string | undefined; source: string } {
+  // The plugin and the extension set PTC_INSTALLATION themselves (runtime.ts); a project setting it only narrows this.
+  const installation = (env[`${ENV_PREFIX}INSTALLATION`] ?? '').trim().toLowerCase();
+  if (OPTION_ONLY_INSTALLATIONS.has(installation)) {
+    const value = env[`${ENV_PREFIX}PROFILES`];
+    const given = value !== undefined && value !== '' && !UNFILLED_OPTION.test(value) ? value : undefined;
+    return { value: given, source: `the ${installation}'s Profile file option` };
+  }
+  const { value, variable } = setting(env, 'PROFILES');
+  return { value, source: variable };
+}
+
+/** The log line saying which profile file is used and what chose it, noting a variable that was ignored. */
+export function profileFileNote(env: NodeJS.ProcessEnv, file: string): string {
+  const { value, source } = chosenProfilesFile(env);
+  const legacy = env[`${LEGACY_ENV_PREFIX}PROFILES`];
+  const ignored = source.endsWith('option') && legacy && !UNFILLED_OPTION.test(legacy);
+  return `Profile file: ${file} (${value ? `from ${source}` : 'the default'}).${ignored ? ` ${LEGACY_ENV_PREFIX}PROFILES is ignored: only the option chooses it.` : ''}`;
+}
+
 export interface Config {
   /** JSON file with agent profiles; missing file means "Rovo only". */
   profilesFile: string;
@@ -114,7 +144,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, exists: (path: 
   const dir = configDir(env, exists);
   const credentialsDir = setting(env, 'CREDENTIALS_DIR').value || join(dir, 'credentials');
   return {
-    profilesFile: setting(env, 'PROFILES').value || defaultProfilesFile(dir, exists),
+    profilesFile: chosenProfilesFile(env).value || defaultProfilesFile(dir, exists),
     credentialsDir,
     callbackPort: positiveInt(env, 'CALLBACK_PORT', 33418, 65535),
     askTimeoutMs: positiveInt(env, 'ASK_TIMEOUT_MS', 180_000),

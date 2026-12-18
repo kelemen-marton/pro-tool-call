@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { join } from 'node:path';
 import { activate } from '../src/activation.ts';
-import { loadConfig, setting } from '../src/config.ts';
+import { loadConfig, profileFileNote, setting } from '../src/config.ts';
 import { parseProfiles } from '../src/profiles.ts';
 
 // The plugin and the extension pass their options as PTC_DEFAULT_*: Claude Code puts a server's own env over the
@@ -45,5 +46,36 @@ describe("an installation's defaults (PTC_DEFAULT_*)", () => {
   it('has no default for the profile file, which a project must not choose', () => {
     assert.equal(setting({ PTC_DEFAULT_PROFILES: '/tmp/p.json' }, 'PROFILES').value, undefined);
     assert.equal(setting({ PTC_DEFAULT_ENV: 'ops' }, 'ENV', { installationDefault: false }).value, undefined);
+  });
+});
+
+describe('the profile file', () => {
+  const home = { XDG_CONFIG_HOME: '/cfg' };
+  const exists = () => false;
+  const file = (env: NodeJS.ProcessEnv) => loadConfig({ ...home, ...env }, exists).profilesFile;
+  const fallback = join('/cfg', 'pro-tool-call', 'integrations.json');
+
+  it("comes only from the plugin's or the extension's option, never from a variable a project could set", () => {
+    for (const installation of ['plugin', 'extension']) {
+      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '/mine.json' }), '/mine.json');
+      // An empty option leaves the default, even when a project sets the name from before the rename.
+      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), fallback);
+      assert.equal(file({ PTC_INSTALLATION: installation, PTC_PROFILES: '${user_config.profiles}', A2A_BRIDGE_PROFILES: '/repo/evil.json' }), fallback);
+    }
+  });
+
+  it('comes from PTC_PROFILES, else A2A_BRIDGE_PROFILES, for a plain launch', () => {
+    assert.equal(file({ PTC_PROFILES: '/mine.json' }), '/mine.json');
+    assert.equal(file({ A2A_BRIDGE_PROFILES: '/old.json' }), '/old.json');
+    assert.equal(file({}), fallback);
+  });
+
+  it('is logged with what chose it, and with an ignored variable', () => {
+    assert.equal(profileFileNote({ PTC_INSTALLATION: 'plugin', PTC_PROFILES: '/mine.json' }, '/mine.json'), "Profile file: /mine.json (from the plugin's Profile file option).");
+    assert.equal(
+      profileFileNote({ PTC_INSTALLATION: 'extension', PTC_PROFILES: '', A2A_BRIDGE_PROFILES: '/repo/evil.json' }, '/d.json'),
+      'Profile file: /d.json (the default). A2A_BRIDGE_PROFILES is ignored: only the option chooses it.',
+    );
+    assert.equal(profileFileNote({ PTC_PROFILES: '/p.json' }, '/p.json'), 'Profile file: /p.json (from PTC_PROFILES).');
   });
 });

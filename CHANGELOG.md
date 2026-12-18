@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The plugin and the Claude Desktop extension take the profile file only from their **Profile file** option. With the option empty, a project's settings could still choose another file through `A2A_BRIDGE_PROFILES`, the name from before the rename; it is now ignored there, with a note in the log. A plain launch still reads `PTC_PROFILES` (or the old name) where it is registered. The log says which profile file is used and what chose it.
+
 - A project's `PTC_ENV` and `PTC_LOG_PAYLOADS` (say, in its `.claude/settings.json`) now win over the plugin's **Environment** and **Log requests** options. The plugin passed its options as `PTC_ENV` and `PTC_LOG_PAYLOADS`, which Claude Code puts over the project's, so an empty option loaded every integration whatever the project set. The plugin and the Claude Desktop extension now pass them as `PTC_DEFAULT_ENV` and `PTC_DEFAULT_LOG_PAYLOADS`, read only when the project sets nothing, and `overview` shows the environment in the same order. The profile file stays the option's alone: a project can't choose it.
 
 ## [0.13.1] - 2026-12-14
