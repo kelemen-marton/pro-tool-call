@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { activate, chooseEnvironment, claudeEnvironmentProblems, describeActivation } from '../src/activation.ts';
-import { claudeEnvironmentOf, savedEnvironments, sessionGone } from '../src/claude-app.ts';
+import { claudeAppDir, claudeEnvironmentOf, samePath, savedEnvironments, sessionGone } from '../src/claude-app.ts';
 import { environmentsCommand, sessionOf } from '../src/environments.ts';
 import type { OwnershipDeps } from '../src/local.ts';
 import { setClaudeEnvironment } from '../src/profile-edit.ts';
@@ -22,6 +22,8 @@ import { environmentFields, recordRun, runningServers, type RunRecord } from '..
 import { clearOverride, OVERRIDE_MAX_AGE_MS, overrideFile, pruneOverrides, readOverride, writeOverride } from '../src/session-override.ts';
 
 const hook = (await import(new URL('../plugin/hooks/environment.mjs', import.meta.url).href)) as {
+  defaultAppDir: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string;
+  samePath: (a: string, b: string, platform: NodeJS.Platform) => boolean;
   environmentCheck: (env: NodeJS.ProcessEnv, configDir: string, appDir?: string) => Promise<{ environment: string; chosenBy: string; claudeEnvironment?: string; warnings: string[] } | undefined>;
 };
 const sessionStart = (await import(new URL('../plugin/hooks/session-start.mjs', import.meta.url).href)) as {
@@ -182,7 +184,7 @@ describe('environment overrides: the Claude Desktop lookup', () => {
   it('skips, with a note, whatever is missing, malformed or gone', async () => {
     const appDir = await appFixture({ cwd: project });
     assert.deepEqual(await claudeEnvironmentOf({}, appDir), {}, 'not an app session');
-    assert.match((await claudeEnvironmentOf(sessionEnv(project), undefined)).note!, /only read from Claude Desktop on macOS/);
+    assert.match((await claudeEnvironmentOf(sessionEnv(project), undefined)).note!, /data folder is unknown/);
     assert.match((await claudeEnvironmentOf(sessionEnv(project, { CLAUDE_CODE_HOST_SESSION_ID: '../../etc' }), appDir)).note!, /missing or malformed/);
     assert.match((await claudeEnvironmentOf(sessionEnv(project, { CLAUDE_CODE_HOST_SESSION_ID: 'local_other' }), appDir)).note!, /record wasn't found/);
     // A session started without a saved environment has none, and that is no problem.
@@ -199,6 +201,40 @@ describe('environment overrides: the Claude Desktop lookup', () => {
     const record = join(broken, 'claude-code-sessions', ACCOUNT, 'aaaa-bbbb', `${SESSION}.json`);
     await writeFile(record, '{ not json');
     assert.match((await claudeEnvironmentOf(sessionEnv(project), broken)).note!, /record can't be read/);
+  });
+
+  it("looks in Electron's data folder on each platform, the plugin's hook too", () => {
+    const env = { HOME: '/home/me', APPDATA: 'C:\\Users\\me\\AppData\\Roaming' };
+    const expected: Array<[NodeJS.Platform, string]> = [
+      ['darwin', join('/home/me', 'Library', 'Application Support', 'Claude')],
+      ['win32', join('C:\\Users\\me\\AppData\\Roaming', 'Claude')],
+      ['linux', join('/home/me', '.config', 'Claude')],
+    ];
+    for (const [platform, dir] of expected) {
+      assert.equal(claudeAppDir(env, platform), dir, platform);
+      assert.equal(hook.defaultAppDir(env, platform), dir, `hook on ${platform}`);
+    }
+    assert.equal(claudeAppDir({ HOME: '/home/me', XDG_CONFIG_HOME: '/cfg' }, 'linux'), join('/cfg', 'Claude'));
+  });
+
+  it('compares folders without case or separators on Windows only, the same in the hook', () => {
+    const cases: Array<[string, string, NodeJS.Platform, boolean]> = [
+      ['C:\\Users\\Me\\Proj', 'c:/users/me/proj/', 'win32', true],
+      ['C:\\Users\\Me\\Proj', 'C:\\Users\\Me\\Other', 'win32', false],
+      ['/home/me/Proj', '/home/me/proj', 'linux', false],
+      ['/home/me/proj/', '/home/me/proj', 'linux', true],
+    ];
+    for (const [a, b, platform, same] of cases) {
+      assert.equal(samePath(a, b, platform), same, `${a} ${b} ${platform}`);
+      assert.equal(hook.samePath(a, b, platform), same, `hook: ${a} ${b} ${platform}`);
+    }
+  });
+
+  it("matches a Windows session record's folder written another way", async () => {
+    const appDir = await appFixture({ cwd: 'C:\\Users\\Me\\Proj' });
+    const found = await claudeEnvironmentOf(sessionEnv('c:/users/me/proj'), appDir, 'win32');
+    assert.equal(found.name, 'my-app [local]');
+    assert.match((await claudeEnvironmentOf(sessionEnv('c:/users/me/other'), appDir, 'win32')).note!, /another folder/);
   });
 
   it("tells a session whose record is gone, but not when the account's folder is missing", async () => {
@@ -396,7 +432,6 @@ describe('environment overrides: the SessionStart hook', () => {
 });
 
 describe('environment overrides: the running server', () => {
-  const macos = process.platform === 'darwin';
   const presets = (name: string) => JSON.stringify({ byAccount: { [ACCOUNT]: { presets: [{ id: PRESET, name }] } } });
 
   /** A server over stdio for one Claude session, with a profile of three loopback integrations and (on macOS) the app's files. */
@@ -413,17 +448,16 @@ describe('environment overrides: the running server', () => {
     await write();
     const project = join(home, 'project');
     await mkdir(project);
-    // os.homedir() follows HOME, so on macOS the app's folder is the fixture's.
-    const appDir = join(home, 'Library', 'Application Support', 'Claude');
-    if (macos) {
-      await mkdir(join(appDir, 'claude-code-sessions', ACCOUNT, 'f'), { recursive: true });
-      await writeFile(join(appDir, 'claude-code-sessions', ACCOUNT, 'f', `${SESSION}.json`), JSON.stringify({ cwd: project, startedFromEnvironmentId: PRESET }));
-      await writeFile(join(appDir, 'ccd-session-presets.json'), presets('my-app [local]'));
-    }
+    // The app's folder follows HOME and XDG_CONFIG_HOME (APPDATA on Windows), so it is the fixture's.
+    const variablesOf = { HOME: home, XDG_CONFIG_HOME: home, APPDATA: join(home, 'AppData') };
+    const appDir = claudeAppDir(variablesOf, process.platform);
+    await mkdir(join(appDir, 'claude-code-sessions', ACCOUNT, 'f'), { recursive: true });
+    await writeFile(join(appDir, 'claude-code-sessions', ACCOUNT, 'f', `${SESSION}.json`), JSON.stringify({ cwd: project, startedFromEnvironmentId: PRESET }));
+    await writeFile(join(appDir, 'ccd-session-presets.json'), presets('my-app [local]'));
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [fileURLToPath(new URL('../src/index.ts', import.meta.url))],
-      env: { PATH: process.env['PATH'] ?? '', HOME: home, XDG_CONFIG_HOME: home, ...variables, ...sessionEnv(project) },
+      env: { PATH: process.env['PATH'] ?? '', ...variablesOf, ...variables, ...sessionEnv(project) },
       stderr: 'pipe',
     });
     const out = { log: '' };
@@ -441,7 +475,7 @@ describe('environment overrides: the running server', () => {
     return { client, out, until, connects, write, appDir, env: { XDG_CONFIG_HOME: home } };
   }
 
-  it("switches live when this session's override changes, and warns when PTC_ENV wins over the profile's entry", async (t) => {
+  it("switches live when this session's override changes, and warns when PTC_ENV wins over the profile's entry", async () => {
     const { client, out, until, connects, write, env } = await startServer({ PTC_ENV: 'work' });
     try {
       assert.equal(await connects(), 'alpha__connect');
@@ -454,7 +488,6 @@ describe('environment overrides: the running server', () => {
       assert.equal(record?.chosenBy, 'session');
       await clearOverride(SESSION, env);
       await until(async () => (await connects()) === 'alpha__connect', 'the override removed');
-      if (!macos) return t.diagnostic('the Claude environment part runs on macOS only');
       await write({ 'my-app [local]': 'third' });
       await until(() => /"my-app \[local\]" sets PTC_ENV=work, or the project's settings do, which wins/.test(out.log), 'the stale entry warning');
       assert.match(out.log, /Claude environment: "my-app \[local\]"/);
@@ -464,7 +497,7 @@ describe('environment overrides: the running server', () => {
     }
   });
 
-  it("switches live when the profile's entry for the session's saved environment changes, or the saved environment is renamed", { skip: !macos && 'Claude Desktop files are read on macOS only' }, async () => {
+  it("switches live when the profile's entry for the session's saved environment changes, or the saved environment is renamed", async () => {
     // No PTC_ENV: the plugin's Environment option is the fallback the entry wins over.
     const { client, out, until, connects, write, appDir, env } = await startServer({ PTC_DEFAULT_ENV: 'work' });
     const chosenBy = async () => (await runningServers(env)).find((r) => r.session === SESSION)?.chosenBy;

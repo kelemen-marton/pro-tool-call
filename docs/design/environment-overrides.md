@@ -45,7 +45,9 @@ session id it passes, its own files), and without them the order is `PTC_ENV`, t
 everything, as in any MCP client. `chooseEnvironment` takes the session and the Claude environment as optional inputs;
 the Claude-specific code is `claude-app.ts`, `environments.ts`'s session commands and the plugin's hook.
 
-Best effort, read-only, macOS Claude Desktop only (other platforms and terminal Claude Code skip step 3):
+Best effort and read-only. Tested on macOS; on Windows (`%APPDATA%\Claude`) and Linux (`~/.config/Claude`), Electron's
+default data folders, the same lookup runs untested, with case and separators ignored in the Windows folder check.
+Whatever isn't found there skips step 3, as does terminal Claude Code:
 
 - The server gets `CLAUDE_CODE_HOST_SESSION_ID` (`local_<uuid>`), `CLAUDE_CODE_ACCOUNT_UUID` and `CLAUDE_PROJECT_DIR`.
 - The session record is `~/Library/Application Support/Claude/claude-code-sessions/<account>/<folder>/<session>.json`.

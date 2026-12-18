@@ -5,7 +5,7 @@
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 
 const APP_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const ENV_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -24,16 +24,24 @@ async function readJson(file, max) {
   }
 }
 
-const real = (p) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-};
+/** As samePath in src/claude-app.ts: symlinks resolved; on Windows, case and separators ignored. */
+export function samePath(a, b, platform = process.platform) {
+  const windows = platform === 'win32';
+  const normal = (p) => {
+    let r;
+    try {
+      if (windows === (process.platform === 'win32')) r = realpathSync(p);
+    } catch {
+      // Compared as written.
+    }
+    r ??= windows ? win32.resolve(p) : posix.resolve(p);
+    return windows ? r.replace(/[\\/]+$/, '').toLowerCase() : r.replace(/\/+$/, '') || '/';
+  };
+  return normal(a) === normal(b);
+}
 
 /** The saved Claude Desktop environment the session was started from, by name, when its record is for this folder. */
-export async function claudeEnvironment(env, appDir) {
+export async function claudeEnvironment(env, appDir, platform = process.platform) {
   const session = env.CLAUDE_CODE_HOST_SESSION_ID;
   const account = env.CLAUDE_CODE_ACCOUNT_UUID;
   const project = env.CLAUDE_PROJECT_DIR;
@@ -44,7 +52,7 @@ export async function claudeEnvironment(env, appDir) {
     const record = await readJson(join(base, folder, `${session}.json`), 16 * 1024 * 1024);
     if (!isObject(record)) continue;
     const folders = [record.cwd, record.worktreePath].filter((f) => typeof f === 'string' && f);
-    if (!folders.some((f) => real(f) === real(project))) return undefined;
+    if (!folders.some((f) => samePath(f, project, platform))) return undefined;
     const id = [record.startedFromEnvironmentId, record.envScopeId].find((v) => typeof v === 'string' && APP_ID.test(v));
     if (!id) return undefined;
     const presets = await readJson(join(appDir, 'ccd-session-presets.json'), 1024 * 1024);
@@ -100,4 +108,13 @@ export async function environmentCheck(env, configDir, appDir) {
   return { environment, chosenBy, ...(claude ? { claudeEnvironment: claude } : {}), warnings };
 }
 
-export const defaultAppDir = () => (process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support', 'Claude') : undefined);
+/**
+ * Claude Desktop's data folder: Electron's default per platform, as connector-candidates.ts finds it. Tested on macOS;
+ * on Windows and Linux untested.
+ */
+export function defaultAppDir(env = process.env, platform = process.platform) {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Claude');
+  if (platform === 'win32') return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'Claude');
+  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude');
+}

@@ -77,7 +77,7 @@ async function environmentWarnings(env, appDir) {
  * The hook's output: the mode for the user and, unless it is hide, context that has Claude offer to switch; and any
  * warning about how the session's environment is chosen, for both.
  */
-export async function sessionStartOutput(env = process.env, appDir = defaultAppDir()) {
+export async function sessionStartOutput(env = process.env, appDir = defaultAppDir(env)) {
   const mode = await currentMode(env);
   const warnings = await environmentWarnings(env, appDir);
   const context = [mode === 'hide' ? '' : offer(mode), warnings ? `${warnings} Mention this to the user once, briefly.` : ''].filter(Boolean).join(' ');

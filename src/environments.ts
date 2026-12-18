@@ -132,7 +132,7 @@ export function describeClaudeEnvironments(profiles: Profiles, saved: string[] |
     const mapped = Object.hasOwn(entries, name) ? entries[name] : undefined;
     lines.push(`- "${name}": ${mapped ?? 'no entry (the PTC_ENV it sets applies)'}`);
   }
-  if (!saved && always) lines.push("Claude Desktop's saved environments can't be read here (Claude Desktop on macOS only).");
+  if (!saved && always) lines.push("Claude Desktop's saved environments can't be read here (no Claude Desktop data for this account).");
   for (const problem of claudeEnvironmentProblems(profiles, saved)) lines.push(`Warning: ${problem}.`);
   return lines.join('\n');
 }

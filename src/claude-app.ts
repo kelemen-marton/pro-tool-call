@@ -6,8 +6,8 @@
  */
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, win32 } from 'node:path';
+import { claudeDesktopDir } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { CLAUDE_ENVIRONMENT_MAX } from './profiles.ts';
 
@@ -21,9 +21,12 @@ export const SESSION_VAR = 'CLAUDE_CODE_HOST_SESSION_ID';
 export const ACCOUNT_VAR = 'CLAUDE_CODE_ACCOUNT_UUID';
 export const PROJECT_VAR = 'CLAUDE_PROJECT_DIR';
 
-/** Claude Desktop's data folder, where there is one to read: macOS only. */
-export function claudeAppDir(platform: NodeJS.Platform = process.platform, home: string = homedir()): string | undefined {
-  return platform === 'darwin' ? join(home, 'Library', 'Application Support', 'Claude') : undefined;
+/**
+ * Claude Desktop's data folder: Electron's per-platform default (connector-candidates.ts). Tested on macOS; on Windows
+ * (`%APPDATA%\\Claude`) and Linux (`~/.config/Claude`) untested, and a folder that isn't there only skips the lookup.
+ */
+export function claudeAppDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return claudeDesktopDir(env, platform);
 }
 
 export const presetsFile = (appDir: string): string => join(appDir, 'ccd-session-presets.json');
@@ -76,16 +79,23 @@ export async function savedEnvironments(appDir: string | undefined, account: str
   }
 }
 
-const samePath = (a: string, b: string): boolean => {
+/** Whether two paths name the same folder: symlinks resolved; on Windows, case and separators ignored. */
+export function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
+  const windows = platform === 'win32';
   const real = (p: string): string => {
     try {
-      return realpathSync(p);
+      if (windows === (process.platform === 'win32')) return realpathSync(p);
     } catch {
-      return resolve(p);
+      // Not there (or not readable): compared as written.
     }
+    return windows ? win32.resolve(p) : posix.resolve(p);
   };
-  return real(a) === real(b);
-};
+  const normal = (p: string): string => {
+    const r = real(p);
+    return windows ? r.replace(/[\\/]+$/, '').toLowerCase() : r.replace(/\/+$/, '') || '/';
+  };
+  return normal(a) === normal(b);
+}
 
 /** The session's record file in the app's folder, or undefined. */
 export async function sessionRecordFile(appDir: string, account: string, session: string): Promise<string | undefined> {
@@ -104,11 +114,11 @@ export async function sessionRecordFile(appDir: string, account: string, session
  * The saved environment the session in `env` was started from. The session record must belong to the folder the
  * server runs for (`CLAUDE_PROJECT_DIR`), so a project that sets another session's id can't borrow its entry.
  */
-export async function claudeEnvironmentOf(env: NodeJS.ProcessEnv, appDir: string | undefined): Promise<ClaudeEnvironment> {
+export async function claudeEnvironmentOf(env: NodeJS.ProcessEnv, appDir: string | undefined, platform: NodeJS.Platform = process.platform): Promise<ClaudeEnvironment> {
   const session = env[SESSION_VAR];
   const account = env[ACCOUNT_VAR];
   if (!session) return {};
-  if (!appDir) return { note: 'Claude environments are only read from Claude Desktop on macOS' };
+  if (!appDir) return { note: "Claude Desktop's data folder is unknown" };
   if (!APP_ID.test(session) || !account || !APP_ID.test(account)) return { note: `${SESSION_VAR} or ${ACCOUNT_VAR} is missing or malformed` };
   const project = env[PROJECT_VAR];
   if (!project) return { note: `${PROJECT_VAR} is not set, so the session's folder can't be checked` };
@@ -122,7 +132,7 @@ export async function claudeEnvironmentOf(env: NodeJS.ProcessEnv, appDir: string
   }
   if (!isObject(data)) return { note: "the session's record can't be read", record };
   const folders = [data['cwd'], data['worktreePath']].filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096);
-  if (!folders.some((f) => samePath(f, project))) return { note: `the session's record is for another folder than ${PROJECT_VAR}`, record };
+  if (!folders.some((f) => samePath(f, project, platform))) return { note: `the session's record is for another folder than ${PROJECT_VAR}`, record };
   const id = [data['startedFromEnvironmentId'], data['envScopeId']].find((v): v is string => typeof v === 'string' && APP_ID.test(v));
   if (!id) return { record };
   const saved = await savedEnvironments(appDir, account);
