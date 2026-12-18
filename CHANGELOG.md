@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-18
+
 ### Changed
 
 - The A2A tools' descriptions are laid out in sections (use, parameters, behaviour, errors, returns), saying how failures are reported and retried and what each result holds. The TDQS score of the tool set rises from 4.6 to 4.8, with 5/5 for disambiguation, naming, tool count and completeness.
