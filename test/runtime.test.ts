@@ -39,16 +39,25 @@ describe('runtime records', () => {
       assert.equal((await stat(file)).mode & 0o777, 0o600);
       assert.equal((await stat(runDir(env))).mode & 0o777, 0o700);
     }
-    update({ client: 'claude-ai' });
-    update({ client: 'bad‮name' });
-    update({ standby: false });
-    update({ standby: true });
-    await new Promise((r) => setTimeout(r, 50));
+    void update({ client: 'claude-ai' });
+    void update({ client: 'bad‮name' });
+    void update({ standby: false });
+    // Resolves once the record holds this update and the ones before it.
+    await update({ standby: true });
     assert.equal(JSON.parse(await readFile(file, 'utf8')).client, 'claude-ai');
     const [running] = await runningServers(env);
     assert.equal(running!.client, 'claude-ai');
     assert.equal(running!.environment, 'irt');
     assert.equal(running!.standby, true);
+    await rm(file);
+  });
+
+  it('settles an update that changes nothing once the earlier ones are written', async () => {
+    const update = await recordRun({ installation: 'plain', profilesFile: '/p/i.json', standby: false }, env);
+    const file = join(runDir(env), `${process.pid}.json`);
+    void update({ client: 'claude-code' });
+    await update({ client: 'claude-code', standby: false });
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).client, 'claude-code');
     await rm(file);
   });
 
