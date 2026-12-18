@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The A2A tools' descriptions are laid out in sections (use, parameters, behaviour, errors, returns), saying how failures are reported and retried and what each result holds. The TDQS score of the tool set rises from 4.6 to 4.8, with 5/5 for disambiguation, naming, tool count and completeness.
 - The server instructions and `list_agents` say how sign-in works (on first use, no tool needed), that signing out is the user's step outside the chat (`ptc logout`), and that an MCP server's forwarded tools are called directly as `<prefix>__<tool>`, not through the A2A tools.
 
 ### Fixed
