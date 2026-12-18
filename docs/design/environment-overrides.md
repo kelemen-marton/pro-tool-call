@@ -40,6 +40,11 @@ switches any session.
 
 ## Finding the session's Claude environment
 
+This is a vendor adapter, not part of the generic order: steps 1 and 3 need what only Claude Desktop provides (a
+session id it passes, its own files), and without them the order is `PTC_ENV`, the default option, `default`,
+everything, as in any MCP client. `chooseEnvironment` takes the session and the Claude environment as optional inputs;
+the Claude-specific code is `claude-app.ts`, `environments.ts`'s session commands and the plugin's hook.
+
 Best effort, read-only, macOS Claude Desktop only (other platforms and terminal Claude Code skip step 3):
 
 - The server gets `CLAUDE_CODE_HOST_SESSION_ID` (`local_<uuid>`), `CLAUDE_CODE_ACCOUNT_UUID` and `CLAUDE_PROJECT_DIR`.

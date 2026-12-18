@@ -53,6 +53,18 @@ Runtime dependencies: `@modelcontextprotocol/sdk` and `zod`. Everything else is 
 - the A2A client: v0.3, v1.0 and the v1.1 release candidate, JSON-RPC, SSE streaming;
 - OAuth: RFC 9728/8414 discovery, dynamic client registration, PKCE, refresh.
 
+### What works where
+
+Pro-Tool-Call is an MCP server, and most of it works the same in every MCP client. Some features build on how Claude's apps work: their configuration files, their connectors, their sessions. We have no evidence of how other coding agents and MCP clients handle these, so those features are Claude-only, and best effort there. They read Claude's files, never write them, except where a command says so. Without Claude, they do nothing and nothing fails.
+
+| Works in | Features |
+| --- | --- |
+| **Every MCP client** | The server and all its MCP tools; the profile file and its live reload; environments chosen with `PTC_ENV`, `PTC_DEFAULT_ENV` (a fallback, which the plugin and the extension fill from their Environment option) and `PTC_ENABLED`; sites, sign-ins, local servers; the commands `init`, `integrations`, `instances`, `login`, `logout`, `sites`, `environments [list]`, `help`. Standby also hides the tools in any client, but only Claude's connector modes switch it on. |
+| **Claude Code and Claude Desktop** | Connector modes (`claude-connectors`, the `connectors` prompt, `replacesConnectors`); `overview`, which reads only Claude Code's and Claude Desktop's configuration; the plugin with its SessionStart message and its `/pro-tool-call:connectors` and `/pro-tool-call:environment` commands; the Desktop extension. |
+| **Claude Desktop's Code tab, on macOS** | The environment per saved Claude environment (`claudeEnvironments`, `environments use "<Claude environment>"`), read from the app's internal files, which may change between app versions; the per-session override (`environments use --session`), which needs the session id the Code tab passes (`--session-id` from a terminal); the session's steps in `environments which`. |
+
+`ptc help` marks the commands that depend on Claude.
+
 ## Setup
 
 Requires Node.js 22 or later. Sign in once (this opens your browser):
@@ -1034,7 +1046,13 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 
 ### Commands
 
-`ptc [serve]`, `init`, `integrations [list]` (or `agents`), `integrations add …`, `integrations replaces <name> [<connector>... | --none]`, `instances add …`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, all of the integration's sign-ins), `sites add|remove …`, `environments [list]`, `environments use "<Claude environment>" (<env> | --clear) [--yes]`, `environments use --session (<env> | --clear) [--session-id <id>]`, `environments which [--session-id <id>] [--json]`, `claude-connectors hide|show|keep|status|list` (`--json` for `status` and `list`; the plugin passes `--turned-off` / `--turned-on` connector ids), `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`, `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version` (`-v`). Output goes to stderr, since stdout is the MCP channel; `help`, `--version`, `overview` and `--json` output go to stdout.
+In every MCP client: `ptc [serve]`, `init`, `integrations [list]` (or `agents`), `integrations add …`, `instances add …`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, all of the integration's sign-ins), `sites add|remove …`, `environments [list]`, `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version` (`-v`).
+
+With Claude Code and Claude Desktop (see [What works where](#what-works-where)): `integrations replaces <name> [<connector>... | --none]`, `claude-connectors hide|show|keep|status|list` (`--json` for `status` and `list`; the plugin passes `--turned-off` / `--turned-on` connector ids) and `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`.
+
+With Claude Desktop's Code tab, on macOS: `environments use "<Claude environment>" (<env> | --clear) [--yes]`, `environments use --session (<env> | --clear) [--session-id <id>]` and `environments which [--session-id <id>] [--json]` (elsewhere it shows only the generic steps).
+
+Output goes to stderr, since stdout is the MCP channel; `help`, `--version`, `overview` and `--json` output go to stdout.
 
 ## Renamed from a2a-bridge-for-mcp-clients
 
