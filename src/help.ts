@@ -34,6 +34,8 @@ const ENV: ReadonlyArray<[string, string]> = [
   ['PTC_CARD_TTL_MS', 'how long an agent card is reused (default: 3600000)'],
   ['PTC_SESSIONS_FILE', 'saved conversations (default: <credentials dir>/_sessions.json)'],
   ['PTC_SESSION_TITLES', 'save the first 80 characters of each conversation as its title; 0 turns it off (default: on)'],
+  ['PTC_DEFAULT_ENV', 'environment used when PTC_ENV is not set; the plugin and the extension pass their option here'],
+  ['PTC_DEFAULT_LOG_PAYLOADS', 'request logging when PTC_LOG_PAYLOADS is not set; the plugin and the extension pass their option here'],
   ['PTC_LOG_PAYLOADS', 'log every request sent to an agent, without credentials, to stderr (default: off, or on with "logPayloads": true in the profile file)'],
   ['PTC_LOCAL_SERVERS', 'on Windows, 1 allows local servers from the profile file (default: off)'],
   ['PTC_INSTALLATION', 'set by the plugin (plugin) and the Claude Desktop extension (extension), for overview (default: plain)'],

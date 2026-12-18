@@ -64,6 +64,11 @@
           "isRequired": false
         },
         {
+          "name": "PTC_DEFAULT_ENV",
+          "description": "The environment to load when PTC_ENV isn't set. The plugin and the Claude Desktop extension pass their Environment option here, so a PTC_ENV set for a project still wins.",
+          "isRequired": false
+        },
+        {
           "name": "PTC_CALLBACK_PORT",
           "description": "Loopback port for the OAuth sign-in redirect.",
           "format": "number",
@@ -114,6 +119,12 @@
         {
           "name": "PTC_LOG_PAYLOADS",
           "description": "Set to 1 to log every request sent to an agent (message text and metadata, never credentials) to stderr. Off by default; \"logPayloads\": true in the profile file also turns it on.",
+          "format": "boolean",
+          "isRequired": false
+        },
+        {
+          "name": "PTC_DEFAULT_LOG_PAYLOADS",
+          "description": "Request logging when PTC_LOG_PAYLOADS isn't set. The plugin and the Claude Desktop extension pass their Log requests option here.",
           "format": "boolean",
           "isRequired": false
         }

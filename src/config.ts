@@ -19,12 +19,31 @@ export const LEGACY_ENV_PREFIX = 'A2A_BRIDGE_';
 const UNFILLED_OPTION = /^\$\{user_config\.[\w-]+\}$/;
 
 /**
- * A setting from the environment: `PTC_<name>`, else `A2A_BRIDGE_<name>`. An empty variable, or an unfilled
- * extension option, counts as unset. `variable` names the one that was read (or the new name when neither is set),
- * for error messages.
+ * Prefix of an installation's default for a setting (`PTC_DEFAULT_ENV`): the plugin and the extension pass their
+ * options this way, so that a `PTC_ENV` a project's settings set still reaches the server and wins. Claude Code puts a
+ * server's own `env` over the variables it inherits, so an option passed as `PTC_ENV` would replace the project's.
  */
-export function setting(env: NodeJS.ProcessEnv, name: string): { value: string | undefined; variable: string } {
-  for (const variable of [`${ENV_PREFIX}${name}`, `${LEGACY_ENV_PREFIX}${name}`]) {
+export const DEFAULT_ENV_PREFIX = 'PTC_DEFAULT_';
+/**
+ * The settings an installation can give a default for. Not the profile file: a project's settings must not choose the
+ * file, which can start local servers.
+ */
+export const INSTALLATION_DEFAULTS: ReadonlySet<string> = new Set(['ENV', 'LOG_PAYLOADS']);
+
+/**
+ * A setting from the environment: `PTC_<name>`, else `A2A_BRIDGE_<name>`, else the installation's default
+ * `PTC_DEFAULT_<name>` where there can be one (unless `installationDefault` is false). An empty variable, or an
+ * unfilled extension option, counts as unset. `variable` names the one that was read (or the new name when none is
+ * set), for error messages.
+ */
+export function setting(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  options: { installationDefault?: boolean } = {},
+): { value: string | undefined; variable: string } {
+  const variables = [`${ENV_PREFIX}${name}`, `${LEGACY_ENV_PREFIX}${name}`];
+  if (options.installationDefault !== false && INSTALLATION_DEFAULTS.has(name)) variables.push(`${DEFAULT_ENV_PREFIX}${name}`);
+  for (const variable of variables) {
     const value = env[variable];
     if (value !== undefined && value !== '' && !UNFILLED_OPTION.test(value)) return { value, variable };
   }

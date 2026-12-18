@@ -181,6 +181,21 @@ describe('overview', () => {
     assert.equal(find(variants, 'jira-irt', /plugin/)!.connection, 'via PTC [irt] plugin');
   });
 
+  it("shows a project's PTC_ENV winning over the plugin's Environment option, and the option where none is set", async () => {
+    await computer({ env: { PTC_ENV: 'irt' } });
+    let { variants } = await overview();
+    assert.ok(find(variants, 'jira-irt', 'via PTC [irt] plugin (not running)'));
+    assert.equal(find(variants, 'jira-irt', /extension/)!.connection, 'via PTC [irt] extension (not running)');
+    await computer({ env: {}, pluginConfigs: { 'pro-tool-call@pro-tool-call': { options: { environment: 'irt' } } } });
+    ({ variants } = await overview());
+    assert.ok(find(variants, 'jira-irt', 'via PTC [irt] plugin (not running)'));
+    // A plain entry's own PTC_ENV replaces the project's, as Claude Code does.
+    await computer({ env: { PTC_ENV: 'default' } });
+    ({ variants } = await overview());
+    assert.ok(find(variants, 'jira-irt', 'via PTC [irt] (not running)'));
+    assert.equal(find(variants, 'jira-irt', /plugin/), undefined);
+  });
+
   it('reports an installation whose environment comes from the shell, or whose profile file is broken', async () => {
     await computer({ pluginConfigs: {} });
     env['PTC_ENV'] = 'irt';
