@@ -1,6 +1,6 @@
 # Design note: choosing the environment per Claude environment and per session
 
-Status: proposed for the release after 0.13.2.
+Status: implemented in 0.14.0.
 
 ## Problem
 
