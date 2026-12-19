@@ -95,7 +95,7 @@ describe('claude-connectors', () => {
     await assert.rejects(claudeConnectorsCommand(['toggle'], env), /Usage: claude-connectors hide .*\| show .*\| keep .*\| status/);
     await assert.rejects(claudeConnectorsCommand(['hide', 'now'], env), /Usage/);
     await assert.rejects(claudeConnectorsCommand(['show', '--turned-off', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
-    await assert.rejects(claudeConnectorsCommand(['hide', '--turned-on', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['keep', '--all'], env), /Usage/);
     await assert.rejects(claudeConnectorsCommand(['status', '--turned-off', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env), /Usage/);
     await assert.rejects(claudeConnectorsCommand(['hide', '--turned-off', 'a\nb'], env), /is not a connector id/);
   });
@@ -131,7 +131,7 @@ describe('claude-connectors', () => {
   it('records the account connectors hide switched off, and forgets those switched back on', async () => {
     await claudeConnectorsCommand(['hide', '--turned-off', '2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'], env);
     const record = join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json');
-    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'hide', turnedOff: ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'] });
+    assert.deepEqual(JSON.parse(await readFile(record, 'utf8')), { mode: 'hide', scope: 'all', turnedOff: ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b'] });
     if (process.platform !== 'win32') assert.equal((await stat(record)).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await claudeConnectorsCommand(['status', '--json'], env)).turnedOff, ['2b7f5fca-b031-4c13-82b8-065ce12a663f', '638b5c5e-8f3c-42dc-b5a1-12f2592f922b']);
     assert.match(await claudeConnectorsCommand(['status'], env), /switched off by \/pro-tool-call:connectors hide \(ids\): 2b7f5fca-b031-4c13-82b8-065ce12a663f, 638b5c5e-8f3c-42dc-b5a1-12f2592f922b/);
@@ -209,5 +209,81 @@ describe('plugin SessionStart hook', () => {
 
   it('uses the same variable as the command', () => {
     assert.equal(hook.VARIABLE, 'ENABLE_CLAUDEAI_MCP_SERVERS');
+  });
+});
+
+describe('claude-connectors hide --keep-exceptions', () => {
+  const connected = (...names: string[]) => writeFile(join(dir, '.claude.json'), JSON.stringify({ claudeAiMcpEverConnected: names.map((n) => `claude.ai ${n}`) }));
+  const deps = (keep: string[]) => ({ keepConnectors: async () => keep });
+  const record = async () => JSON.parse(await readFile(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), 'utf8')) as Record<string, any>;
+
+  it('denies every known connector but the kept ones, by name, and leaves the user’s own entries', async () => {
+    await installPlugins('pro-tool-call@pro-tool-call');
+    await connected('Gmail', 'Claude Docs', 'Slack', 'Grafana Cloud');
+    await writeSettings({ env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, deniedMcpServers: [{ serverName: 'claude.ai Slack' }, { serverUrl: 'https://x.example/*' }] });
+    await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps(['claude docs']));
+    const settings = await readSettings();
+    assert.equal(settings.env, undefined);
+    assert.deepEqual(settings.deniedMcpServers, [
+      { serverName: 'claude.ai Slack' },
+      { serverUrl: 'https://x.example/*' },
+      { serverName: 'claude.ai Gmail' },
+      { serverName: 'claude.ai Grafana Cloud' },
+    ]);
+    assert.deepEqual(await record(), { mode: 'hide', scope: 'keepExceptions', turnedOff: [], kept: ['claude docs'], denied: ['Gmail', 'Grafana Cloud'] });
+
+    // Running it again changes nothing.
+    assert.match(await claudeConnectorsCommand(['hide'], env, deps(['claude docs'])), /Nothing to change/);
+
+    // show removes exactly the entries hide wrote.
+    await claudeConnectorsCommand(['show'], env, deps(['claude docs']));
+    assert.deepEqual((await readSettings()).deniedMcpServers, [{ serverName: 'claude.ai Slack' }, { serverUrl: 'https://x.example/*' }]);
+    assert.equal((await record()).denied, undefined);
+  });
+
+  it('a plain hide keeps the saved scope; hide --all goes back to the variable', async () => {
+    await connected('Gmail', 'Claude Docs');
+    await writeSettings({});
+    await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps(['Claude Docs']));
+    await claudeConnectorsCommand(['hide'], env, deps(['Claude Docs']));
+    assert.deepEqual((await readSettings()).deniedMcpServers, [{ serverName: 'claude.ai Gmail' }]);
+    await claudeConnectorsCommand(['hide', '--all'], env, deps(['Claude Docs']));
+    const settings = await readSettings();
+    assert.equal(settings.deniedMcpServers, undefined);
+    assert.equal(settings.env.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+    assert.equal((await record()).scope, 'all');
+  });
+
+  it('status reports the scope, the profile’s list and connectors connected since', async () => {
+    await connected('Gmail', 'Claude Docs');
+    await writeSettings({});
+    await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps(['Claude Docs']));
+    await connected('Gmail', 'Claude Docs', 'Linear');
+    const status = JSON.parse(await claudeConnectorsCommand(['status', '--json'], env, deps(['Claude Docs', 'Claude Data'])));
+    assert.equal(status.scope, 'keepExceptions');
+    assert.deepEqual(status.keepConnectors, ['Claude Docs', 'Claude Data']);
+    assert.deepEqual(status.kept, ['Claude Docs']);
+    assert.deepEqual(status.uncovered, ['Linear']);
+    const text = await claudeConnectorsCommand(['status'], env, deps(['Claude Docs', 'Claude Data']));
+    assert.match(text, /except Claude Docs/);
+    assert.match(text, /Not yet denied .*Linear/);
+    assert.match(text, /keepConnectors .* changed since the last hide/);
+
+    const out = await hook.sessionStartOutput(env);
+    assert.match(out.systemMessage, /switched off except Claude Docs/);
+    assert.match(out.systemMessage, /new since .* Linear/);
+    assert.match(out.hookSpecificOutput!.additionalContext, /Linear/);
+  });
+
+  it('refuses a scope with show or keep, two scopes, and keep-exceptions without the profile', async () => {
+    await writeSettings({});
+    await assert.rejects(claudeConnectorsCommand(['show', '--all'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['hide', '--all', '--keep-exceptions'], env), /Usage/);
+    await assert.rejects(claudeConnectorsCommand(['hide', '--keep-exceptions'], env), /needs the profile file/);
+  });
+
+  it('refuses a deniedMcpServers that is not a list', async () => {
+    await writeSettings({ deniedMcpServers: { serverName: 'x' } });
+    await assert.rejects(claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps([])), /is not a list/);
   });
 });

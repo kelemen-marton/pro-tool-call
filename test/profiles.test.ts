@@ -213,3 +213,11 @@ describe('connect', () => {
     assert.deepEqual(bridge.oauth?.as.scopes, ['read:agent:custom']);
   });
 });
+
+describe('keepConnectors', () => {
+  it('reads the list, each name once, and refuses invisible characters', () => {
+    const profiles = parseProfiles({ agents: { rovo: { preset: 'rovo' } }, keepConnectors: ['Claude Docs', ' Claude Data ', 'Claude Docs'] });
+    assert.deepEqual(profiles.keepConnectors, ['Claude Docs', 'Claude Data']);
+    assert.throws(() => parseProfiles({ agents: { rovo: { preset: 'rovo' } }, keepConnectors: ['Bad\u200bName'] }), /one line of visible text/);
+  });
+});

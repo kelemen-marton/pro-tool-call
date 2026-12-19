@@ -7,7 +7,9 @@
 // - show: the claude.ai connectors, with Pro-Tool-Call on standby (its integrations hidden);
 // - keep: both.
 // Before the first of them, ENABLE_CLAUDEAI_MCP_SERVERS in Claude Code's settings tells: false is hide, another
-// value keep, and none no mode yet.
+// value keep, and none no mode yet. A hide with scope keepExceptions leaves the profile's keepConnectors on and denies
+// the others by name; the hook names the kept ones and flags connectors Claude Code has connected since, which are
+// neither kept nor denied yet.
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -40,11 +42,37 @@ function configDir(env) {
   return !existsSync(dir) && existsSync(legacy) ? legacy : dir;
 }
 
+const claudeDir = (env) => env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+const PREFIX = 'claude.ai ';
+const names = (value) => (Array.isArray(value) ? value.filter((n) => typeof n === 'string' && n.length > 0 && n.length <= 100) : []);
+/** Connector names for a message: visible characters only, at most 20. */
+const shown = (list) => list.slice(0, 20).map((n) => n.replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, '')).join(', ') + (list.length > 20 ? ', …' : '');
+
+/**
+ * For a hide that keeps exceptions: the kept connectors, and those Claude Code has connected (`.claude.json`) that
+ * are neither kept nor denied in its settings. Undefined for any other mode or scope.
+ */
+export async function keptConnectors(env = process.env) {
+  const record = await readObject(join(configDir(env), 'claude-connectors.json'));
+  if (record.mode !== 'hide' || record.scope !== 'keepExceptions') return undefined;
+  const kept = names(record.kept);
+  const settings = await readObject(join(claudeDir(env), 'settings.json'));
+  const denied = (Array.isArray(settings.deniedMcpServers) ? settings.deniedMcpServers : [])
+    .map((e) => (isObject(e) && typeof e.serverName === 'string' && e.serverName.startsWith(PREFIX) ? e.serverName.slice(PREFIX.length) : undefined))
+    .filter(Boolean);
+  const code = await readObject(join(env.CLAUDE_CONFIG_DIR || env.HOME || homedir(), '.claude.json'));
+  const covered = new Set([...kept, ...denied].map((n) => n.toLowerCase()));
+  const uncovered = names(code.claudeAiMcpEverConnected)
+    .map((n) => (n.startsWith(PREFIX) ? n.slice(PREFIX.length) : n))
+    .filter((n) => !covered.has(n.toLowerCase()));
+  return { kept, uncovered: [...new Set(uncovered)] };
+}
+
 /** The connector mode in effect: the saved one, else what Claude Code's settings say, else undefined. */
 export async function currentMode(env = process.env) {
   const record = await readObject(join(configDir(env), 'claude-connectors.json'));
   if (MODES.includes(record.mode)) return record.mode;
-  const settings = await readObject(join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json'));
+  const settings = await readObject(join(claudeDir(env), 'settings.json'));
   const value = isObject(settings.env) ? settings.env[VARIABLE] : undefined;
   return isOff(value) ? 'hide' : isSet(value) ? 'keep' : undefined;
 }
@@ -80,9 +108,18 @@ async function environmentWarnings(env, appDir) {
 export async function sessionStartOutput(env = process.env, appDir = defaultAppDir(env)) {
   const mode = await currentMode(env);
   const warnings = await environmentWarnings(env, appDir);
-  const context = [mode === 'hide' ? '' : offer(mode), warnings ? `${warnings} Mention this to the user once, briefly.` : ''].filter(Boolean).join(' ');
+  const keeping = mode === 'hide' ? await keptConnectors(env).catch(() => undefined) : undefined;
+  const modeMessage = keeping
+    ? `Pro-Tool-Call's integrations are on and the claude.ai connectors are switched off except ${keeping.kept.length ? shown(keeping.kept) : 'none'} (mode hide, keeping exceptions). ${COMMAND} show or keep turns them back on.`
+    : MESSAGES[mode ?? 'none'];
+  const uncovered = keeping?.uncovered.length
+    ? `These claude.ai connectors are new since the last ${COMMAND} hide and still on: ${shown(keeping.uncovered)}. ${COMMAND} hide switches them off too.`
+    : '';
+  const context = [mode === 'hide' ? '' : offer(mode), warnings ? `${warnings} Mention this to the user once, briefly.` : '', uncovered ? `${uncovered} Mention this to the user once, briefly.` : '']
+    .filter(Boolean)
+    .join(' ');
   return {
-    systemMessage: [MESSAGES[mode ?? 'none'], warnings].filter(Boolean).join(' '),
+    systemMessage: [modeMessage, uncovered, warnings].filter(Boolean).join(' '),
     suppressOutput: true,
     ...(context ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } } : {}),
   };

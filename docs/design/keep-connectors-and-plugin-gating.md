@@ -1,6 +1,6 @@
 # Design note: keeping some connectors, blocking relayed plugin servers, gating plugins per environment
 
-Status: proposed.
+Status: section 1 implemented in the next release; sections 2 and 3 proposed.
 
 ## Problem
 
@@ -29,9 +29,9 @@ Tested with Claude Code and the Claude desktop app's Code tab, macOS, December 2
 | `deniedMcpServers` entry with a short name (`"Gmail"`, `"hex"`) | No match | |
 | `allowedMcpServers` in a project file | Blocked every server, even those listed | |
 | `enabledPlugins` in a project's `settings.local.json` | Overrides the user level, by the client's documentation; applies on `/reload-plugins` or the next session | Same |
-| Per-session connector switch | None | The app's tool switches one connector for one session |
+| The app's connector switch | None | Switches one connector for the whole account (claude.ai web and mobile too) |
 
-So in the Code tab, connectors can only be switched by the app's per-session tool; settings files don't reach them. No hook output turns servers or plugins on or off at runtime. Pro-Tool-Call's own relays are not affected by any of
+So in the Code tab, connectors can only be switched by the app's tool, account-wide; settings files don't reach them. No hook output turns servers or plugins on or off at runtime. Pro-Tool-Call's own relays are not affected by any of
 these: the client sees only Pro-Tool-Call's server.
 
 ## 1. `hide` with kept connectors
@@ -51,12 +51,12 @@ ptc claude-connectors hide [--all | --keep-exceptions]
 ```
 
 - **`all`** (the default, today's behaviour): `ENABLE_CLAUDEAI_MCP_SERVERS=false` in a terminal; every connector
-  switched off for the session in the Code tab.
+  switched off with the app's switch in the Code tab.
 - **`keepExceptions`**: every connector except those in `keepConnectors`.
   - **Terminal:** `ENABLE_CLAUDEAI_MCP_SERVERS` is removed, and `deniedMcpServers` in the user's `settings.json` gets one
     `claude.ai <name>` entry per connector not kept. Entries Pro-Tool-Call writes are recorded in
     `claude-connectors.json`, so `show` and `keep` remove exactly those and leave the user's own entries.
-  - **Code tab:** the deny-list is ignored there, so the session switch is used as in `all`, skipping the kept
+  - **Code tab:** the deny-list is ignored there, so the app's switch is used as in `all`, skipping the kept
     connectors. `turnedOff` records what was switched, as today.
   - **New connectors** aren't in the deny-list until `hide` runs again. The SessionStart message flags connectors that
     are neither kept nor denied, and the `connectors` status lists them.

@@ -361,6 +361,9 @@ const AllowedOrigin = z
     }
   }, 'must be an origin such as https://rpc.example.org (no path, trailing slash or credentials)');
 
+/** A claude.ai connector's name as Claude's + menu shows it: one line of visible text. */
+const ConnectorName = z.string().trim().min(1).max(100).refine((n) => !UNSAFE_NAME_CHARS.test(n), 'a connector name is one line of visible text');
+
 const ProfileSchema = z
   .object({
     preset: z.enum(['rovo']).optional(),
@@ -437,10 +440,7 @@ const ProfileSchema = z
      * The claude.ai connectors (by the name shown in Claude's + menu) whose work this integration takes over: listed
      * to switch off by hand while Pro-Tool-Call is active, and back on when it stands by.
      */
-    replacesConnectors: z
-      .array(z.string().trim().min(1).max(100).refine((n) => !UNSAFE_NAME_CHARS.test(n), 'a connector name is one line of visible text'))
-      .max(20)
-      .optional(),
+    replacesConnectors: z.array(ConnectorName).max(20).optional(),
     /** A local server's named setups, which environments select as `<agent>:<instance>`. */
     instances: z.record(z.string(), InstanceSchema).optional(),
   })
@@ -507,6 +507,11 @@ const FileSchema = z
     terminalClients: z.array(z.string().trim().min(1).max(100)).max(200).optional(),
     /** Log every request sent to an agent, like `PTC_LOG_PAYLOADS=1`: either one turns logging on. */
     logPayloads: z.boolean().optional(),
+    /**
+     * claude.ai connectors that `claude-connectors hide --keep-exceptions` leaves on: those Pro-Tool-Call can't relay,
+     * such as ones the client's vendor serves (see docs/design/keep-connectors-and-plugin-gating.md).
+     */
+    keepConnectors: z.array(ConnectorName).max(100).optional(),
   })
   .strict();
 
@@ -626,6 +631,8 @@ export interface Profiles {
   terminalClients?: string[];
   /** The profile file's `logPayloads`: log every request sent to an agent, whatever `PTC_LOG_PAYLOADS` says. */
   logPayloads?: boolean;
+  /** claude.ai connectors `hide --keep-exceptions` leaves on (`keepConnectors`). */
+  keepConnectors?: string[];
 }
 
 export const ROVO_CARD_URL = 'https://a2a.atlassian.com/.well-known/agent.json';
@@ -1130,7 +1137,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     }
     (environmentInstances ??= {})[env] = instances;
   }
-  const { terminalClients, logPayloads, claudeEnvironments } = parsed.data;
+  const { terminalClients, logPayloads, claudeEnvironments, keepConnectors } = parsed.data;
   return {
     defaultAgent,
     integrations: agents,
@@ -1141,6 +1148,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     ...(claudeEnvironments && Object.keys(claudeEnvironments).length ? { claudeEnvironments } : {}),
     ...(terminalClients ? { terminalClients } : {}),
     ...(logPayloads !== undefined ? { logPayloads } : {}),
+    ...(keepConnectors ? { keepConnectors: [...new Set(keepConnectors)] } : {}),
   };
 }
 

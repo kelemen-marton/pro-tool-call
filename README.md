@@ -126,10 +126,31 @@ that starts on standby doesn't sign in, list tools or start local servers until 
   the mobile app, and `hide` when you're back.
 - **In a terminal**, Claude Code hides the connectors while `ENABLE_CLAUDEAI_MCP_SERVERS` is false in
   `~/.claude/settings.json` (in `$CLAUDE_CONFIG_DIR` if set): `hide` sets it to false, `keep` to true, and `show` removes
-  it. The command changes only that variable and the plugin's entry in `enabledPlugins`.
+  it. The command changes only that variable, the plugin's entry in `enabledPlugins` and, with `--keep-exceptions`, its
+  own entries in `deniedMcpServers` (see below).
+
+**Keeping some connectors.** Some connectors can't be relayed: those the client's vendor serves and signs in with your
+account, such as Claude Docs and Claude Data. List the ones to leave on at the top of the profile file, by the name in
+Claude's **+** menu:
+
+```json
+"keepConnectors": ["Claude Docs", "Claude Data"]
+```
+
+and hide with `--keep-exceptions` (`--all`, the default, hides every connector; a `hide` without either keeps the last
+one's scope):
+
+- **In a terminal**, `ENABLE_CLAUDEAI_MCP_SERVERS` is all-or-nothing, so the command removes it and denies the other
+  connectors one by one in `deniedMcpServers` (`{ "serverName": "claude.ai Gmail" }`), from those Claude Code has
+  connected on this computer. It records the entries it writes, and every later mode change removes exactly those,
+  never your own. A connector Claude Code connects later isn't denied until you hide again: the plugin's start-up
+  message and `status` name it.
+- **In the Code tab**, which ignores both settings for connectors, the command leaves the kept connectors on when it
+  switches, and switches back on any of them an earlier `hide` switched off.
 
 ```bash
 npx -y pro-tool-call claude-connectors hide     # Pro-Tool-Call's integrations, not the connectors
+npx -y pro-tool-call claude-connectors hide --keep-exceptions   # ... except the profile's keepConnectors
 npx -y pro-tool-call claude-connectors show     # the connectors; Pro-Tool-Call on standby
 npx -y pro-tool-call claude-connectors keep     # both
 npx -y pro-tool-call claude-connectors status
@@ -419,7 +440,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `replacesConnectors` | The connectors the integration takes over (see [Registering with a client](#registering-with-a-client)). |
 | `instances` | Local servers: named instances for environments. See [Local servers](#local-servers). |
 
-Top-level keys: `default` (the default A2A agent; without it, `rovo`), `integrations`, `environments`, `terminalClients` and `logPayloads`.
+Top-level keys: `default` (the default A2A agent; without it, `rovo`), `integrations`, `environments`, `claudeEnvironments`, `keepConnectors` (the claude.ai connectors `claude-connectors hide --keep-exceptions` leaves on; see [Registering with a client](#registering-with-a-client)), `terminalClients` and `logPayloads`.
 
 Secrets never go in the profile file. `clientSecretEnv` and `valueEnv` name environment variables, and those names must start with `PTC_SECRET_` (or `A2A_BRIDGE_SECRET_`, the prefix from before the rename). That way a hostile profile can't send arbitrary environment secrets to its endpoint.
 
