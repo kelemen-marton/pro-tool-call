@@ -282,6 +282,20 @@ describe('claude-connectors hide --keep-exceptions', () => {
     await assert.rejects(claudeConnectorsCommand(['hide', '--keep-exceptions'], env), /needs the profile file/);
   });
 
+  it('with an empty keepConnectors behaves like --all, and keeps the scope for when names are added', async () => {
+    await connected('Gmail', 'Claude Docs');
+    await writeSettings({});
+    await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps([]));
+    let settings = await readSettings();
+    assert.equal(settings.env.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+    assert.equal(settings.deniedMcpServers, undefined);
+    assert.equal((await record()).scope, 'keepExceptions');
+    await claudeConnectorsCommand(['hide'], env, deps(['Claude Docs']));
+    settings = await readSettings();
+    assert.equal(settings.env, undefined);
+    assert.deepEqual(settings.deniedMcpServers, [{ serverName: 'claude.ai Gmail' }]);
+  });
+
   it('refuses a deniedMcpServers that is not a list', async () => {
     await writeSettings({ deniedMcpServers: { serverName: 'x' } });
     await assert.rejects(claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps([])), /is not a list/);

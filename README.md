@@ -138,7 +138,7 @@ Claude's **+** menu:
 ```
 
 and hide with `--keep-exceptions` (`--all`, the default, hides every connector; a `hide` without either keeps the last
-one's scope):
+one's scope). With an empty or missing `keepConnectors`, `--keep-exceptions` hides every connector, as `--all` does:
 
 - **In a terminal**, `ENABLE_CLAUDEAI_MCP_SERVERS` is all-or-nothing, so the command removes it and denies the other
   connectors one by one in `deniedMcpServers` (`{ "serverName": "claude.ai Gmail" }`), from those Claude Code has
