@@ -441,6 +441,14 @@ const ProfileSchema = z
      * to switch off by hand while Pro-Tool-Call is active, and back on when it stands by.
      */
     replacesConnectors: z.array(ConnectorName).max(20).optional(),
+    /**
+     * The plugin servers (`<plugin>:<server>`) whose copy this integration replaces, denied in Claude Code while
+     * Pro-Tool-Call is active: unset, those whose URL or command matches the integration's; `[]` for none.
+     */
+    replacesPluginServers: z
+      .array(z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'a plugin server is <plugin>:<server>'))
+      .max(20)
+      .optional(),
     /** A local server's named setups, which environments select as `<agent>:<instance>`. */
     instances: z.record(z.string(), InstanceSchema).optional(),
   })
@@ -604,6 +612,8 @@ export interface Integration {
   instructions?: string;
   /** claude.ai connectors this integration takes over, by the name in Claude's + menu; empty for none, unset when not said. */
   replacesConnectors?: string[];
+  /** Plugin servers (`<plugin>:<server>`) this integration replaces; unset, they are detected by URL or command. */
+  replacesPluginServers?: string[];
   /** Which tools run on several sites at once (plain MCP mode). */
   fanOut?: FanOut;
   /** False when the profile refuses sites added by the user. */
@@ -754,6 +764,7 @@ export function resolveProfile(name: string, input: ProfileInput): Integration {
     ...(merged.instructions ? { instructions: merged.instructions } : {}),
     // An empty list says it takes over none; a missing one, that nobody said.
     ...(merged.replacesConnectors ? { replacesConnectors: [...new Set(merged.replacesConnectors)] } : {}),
+    ...(merged.replacesPluginServers ? { replacesPluginServers: [...new Set(merged.replacesPluginServers)] } : {}),
     ...(merged.fanOut !== undefined ? { fanOut: merged.fanOut } : {}),
     ...(merged.forwardedContent ? { forwardedContent: merged.forwardedContent } : {}),
     ...(merged.relay ? { relay: merged.relay } : {}),

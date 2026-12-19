@@ -24,6 +24,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { addSavedSites, connect, type Bridge } from './bridge.ts';
 import { connectorCandidates, pickConnectors } from './connector-candidates.ts';
 import { claudeConnectorsCommand, connectorsMode, describeReplaced } from './claude-connectors.ts';
+import { pluginServers, replacedPluginServers } from './plugin-servers.ts';
 import { APP_DIR_NAME, configDir, configHome, credentialsFile, LEGACY_APP_DIR_NAME, loadConfig, profileFileNote, setting, withProfileSettings, type Config } from './config.ts';
 import { formatError } from './format.ts';
 import { signInPrompt } from './oauth.ts';
@@ -250,7 +251,10 @@ async function main(argv: string[]): Promise<void> {
   }
   // Claude Code's settings, not the profiles: works with a broken profile file too.
   if (first === 'claude-connectors') {
-    const out = await claudeConnectorsCommand(argv.slice(1), process.env, { keepConnectors: async () => (await loadProfiles(config.profilesFile)).keepConnectors ?? [] });
+    const out = await claudeConnectorsCommand(argv.slice(1), process.env, {
+      keepConnectors: async () => (await loadProfiles(config.profilesFile)).keepConnectors ?? [],
+      pluginCopies: async () => replacedPluginServers((await loadProfiles(config.profilesFile)).integrations.values(), await pluginServers()),
+    });
     // JSON is for scripts: stdout, without the log prefix.
     if (argv.includes('--json')) process.stdout.write(`${out}\n`);
     else log(out);
