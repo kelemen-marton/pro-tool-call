@@ -323,9 +323,9 @@ const MODES: Record<ConnectorsMode, string> = {
 };
 
 export function describeConnectors(state: ConnectorsState): string {
-  const keeping = state.mode === 'hide' && state.scope === 'keepExceptions';
+  const keeping = state.mode === 'hide' && state.scope === 'keepExceptions' && state.kept.length > 0;
   const lines = [
-    `Mode: ${state.mode} (${MODES[state.mode]}${keeping ? `, except ${state.kept.length ? state.kept.join(', ') : 'none: keepConnectors is empty'}` : ''})`,
+    `Mode: ${state.mode} (${MODES[state.mode]}${keeping ? `, except ${state.kept.join(', ')}` : ''})`,
     keeping
       ? `claude.ai connectors in new Claude Code sessions in a terminal: ${state.denied.length} denied by name in ${DENY_KEY}${state.kept.length ? `; kept on: ${state.kept.join(', ')}` : ''}`
       : `claude.ai connectors in new Claude Code sessions in a terminal: ${state.hidden ? `hidden (${CONNECTORS_VARIABLE}=false)` : state.keptOn ? `shown (${CONNECTORS_VARIABLE}=true)` : 'shown'}`,
@@ -407,7 +407,10 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
   let keepExceptions: KeepExceptions | undefined;
   if (scope === 'keepExceptions') {
     if (!deps.keepConnectors) throw new Error('hide --keep-exceptions needs the profile file, for its keepConnectors');
-    keepExceptions = { keep: await deps.keepConnectors(), known: await knownConnectors(env) };
+    const keep = await deps.keepConnectors();
+    // Nothing to keep: the same as --all (the variable hides every connector, also ones not known here); the scope
+    // stays, so adding names later takes effect at the next hide.
+    if (keep.length) keepExceptions = { keep, known: await knownConnectors(env) };
   }
   const { changed, denied } = await setConnectors(mode, env, keepExceptions);
   const recorded = await recordConnectors(mode, off, on, env, { scope, kept: keepExceptions ? [...keepExceptions.keep] : [], denied });
