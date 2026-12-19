@@ -57,6 +57,8 @@ export async function keptConnectors(env = process.env) {
   const record = await readObject(join(configDir(env), 'claude-connectors.json'));
   if (record.mode !== 'hide' || record.scope !== 'keepExceptions') return undefined;
   const kept = names(record.kept);
+  // Nothing kept: the variable hides every connector, as with --all.
+  if (!kept.length) return undefined;
   const settings = await readObject(join(claudeDir(env), 'settings.json'));
   const denied = (Array.isArray(settings.deniedMcpServers) ? settings.deniedMcpServers : [])
     .map((e) => (isObject(e) && typeof e.serverName === 'string' && e.serverName.startsWith(PREFIX) ? e.serverName.slice(PREFIX.length) : undefined))
