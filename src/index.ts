@@ -42,6 +42,7 @@ import { DRAIN_LIMIT_MS, LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Se
 import { ConnectionPool } from './pool.ts';
 import { activate, checkEnvironments, chooseEnvironment, claudeEnvironmentProblems, describeActivation, describeEnvironments, describeLocalServers, type Activation, type ChoiceInputs } from './activation.ts';
 import { ACCOUNT_VAR, claudeAppDir, claudeEnvironmentOf, presetsFile, savedEnvironments, sessionGone } from './claude-app.ts';
+import { refreshAccountConnectors } from './account-connectors.ts';
 import { describeClaudeEnvironments, environmentsCommand, sessionOf } from './environments.ts';
 import { overrideFile, pruneOverrides, readOverride, sessionsDir } from './session-override.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
@@ -254,6 +255,7 @@ async function main(argv: string[]): Promise<void> {
     const out = await claudeConnectorsCommand(argv.slice(1), process.env, {
       keepConnectors: async () => (await loadProfiles(config.profilesFile)).keepConnectors ?? [],
       pluginCopies: async () => replacedPluginServers((await loadProfiles(config.profilesFile)).integrations.values(), await pluginServers()),
+      refreshAccountConnectors: () => refreshAccountConnectors(),
     });
     // JSON is for scripts: stdout, without the log prefix.
     if (argv.includes('--json')) process.stdout.write(`${out}\n`);

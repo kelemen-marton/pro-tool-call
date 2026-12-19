@@ -58,6 +58,8 @@ ptc claude-connectors hide [--all | --keep-exceptions]
     `claude-connectors.json`, so `show` and `keep` remove exactly those and leave the user's own entries.
   - **Code tab:** the deny-list is ignored there, so the app's switch is used as in `all`, skipping the kept
     connectors. `turnedOff` records what was switched, as today.
+  - **Which connectors:** every connector of the account, as `claude mcp list` lists it, not only those Claude Code
+    has connected. An empty `keepConnectors` hides every connector through the variable, as `all` does.
   - **New connectors** aren't in the deny-list until `hide` runs again. The SessionStart message flags connectors that
     are neither kept nor denied, and the `connectors` status lists them.
 
@@ -74,8 +76,9 @@ kept whole.
 **Finding the copies.** A plugin declares its servers in its manifest (`plugin.json` or `.mcp.json`): name and URL or
 command. Pro-Tool-Call reads the installed plugins' manifests, as `overview` already reads the client's configuration,
 and matches each remote server's URL against its integrations' URLs (scheme, host and path; query ignored). A local
-server matches on its command and package. The same matching can suggest `replacesConnectors` from the connectors'
-URLs.
+server matches on its command and package. The same matching fills in `replacesConnectors` where it is unset, from
+the URLs `claude mcp list` gives for the account's connectors (cached in `account-connectors.json`; Claude Code's
+files keep only the names); a set list, `[]` included, wins.
 
 **Overrides.** `replacesPluginServers` on an integration, as `"<plugin>:<server>"` names:
 

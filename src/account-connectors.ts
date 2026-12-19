@@ -1,0 +1,101 @@
+/**
+ * The claude.ai connectors of the user's account, with their URLs, as Claude Code lists them (`claude mcp list`, the
+ * only place that has the URLs: Claude Code's files keep only the names of those it has connected). The list is
+ * cached in Pro-Tool-Call's config folder (`account-connectors.json`) by `claude-connectors list` and
+ * `claude-connectors hide --keep-exceptions`, so reading it costs nothing:
+ * - `hide --keep-exceptions` denies every account connector, not only those Claude Code has connected;
+ * - an integration whose `replacesConnectors` is unset takes over the connectors at its own URL (detected).
+ */
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { configDir } from './config.ts';
+import { UNSAFE_NAME_CHARS } from './text.ts';
+import { integrationKeys, urlKey } from './plugin-servers.ts';
+import type { Integration } from './profiles.ts';
+
+export interface AccountConnector {
+  name: string;
+  url: string;
+}
+
+const MAX_CONNECTORS = 200;
+const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && name.trim() === name && !UNSAFE_NAME_CHARS.test(name);
+
+export const accountConnectorsFile = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'account-connectors.json');
+
+/** The `claude.ai <name>: <url> - <status>` lines of `claude mcp list`. */
+export function parseMcpList(text: string): AccountConnector[] {
+  const found = new Map<string, AccountConnector>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^claude\.ai (.+?): (https?:\/\/\S+)(?: \(\w+\))? - /.exec(line);
+    if (!match || found.size >= MAX_CONNECTORS) continue;
+    const [, name, url] = match as unknown as [string, string, string];
+    if (usable(name) && urlKey(url) && !found.has(name)) found.set(name, { name, url });
+  }
+  return [...found.values()];
+}
+
+/** Runs `claude mcp list` in an empty folder (so no project's servers start); its output. */
+export const runClaudeMcpList = (env: NodeJS.ProcessEnv = process.env): Promise<string> =>
+  new Promise((resolve, reject) => {
+    execFile('claude', ['mcp', 'list'], { cwd: tmpdir(), env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) =>
+      err ? reject(err) : resolve(stdout),
+    );
+  });
+
+/** Lists the account's connectors through Claude Code and caches them; undefined when Claude Code can't be run. */
+export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.env, run: () => Promise<string> = () => runClaudeMcpList(env)): Promise<AccountConnector[] | undefined> {
+  let connectors: AccountConnector[];
+  try {
+    connectors = parseMcpList(await run());
+  } catch {
+    return undefined;
+  }
+  // Signed out or no connectors listed: keep the last list rather than forget it.
+  if (!connectors.length) return undefined;
+  const file = accountConnectorsFile(env);
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+  await writeFile(temp, `${JSON.stringify({ connectors }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  await rename(temp, file);
+  return connectors;
+}
+
+/** The cached list; empty before the first refresh. */
+export async function cachedAccountConnectors(env: NodeJS.ProcessEnv = process.env): Promise<AccountConnector[]> {
+  try {
+    const value: unknown = JSON.parse(await readFile(accountConnectorsFile(env), 'utf8'));
+    const list = typeof value === 'object' && value !== null && Array.isArray((value as { connectors?: unknown }).connectors) ? (value as { connectors: unknown[] }).connectors : [];
+    return list
+      .filter((c): c is AccountConnector => typeof c === 'object' && c !== null && typeof (c as AccountConnector).name === 'string' && typeof (c as AccountConnector).url === 'string')
+      .filter((c) => usable(c.name) && urlKey(c.url) !== undefined)
+      .slice(0, MAX_CONNECTORS);
+  } catch {
+    return [];
+  }
+}
+
+/** The account connectors served at one of the integration's own URLs, by name. */
+export function detectConnectors(integration: Integration, connectors: readonly AccountConnector[]): string[] {
+  const keys = integrationKeys(integration);
+  return connectors.filter((c) => keys.has(urlKey(c.url)!)).map((c) => c.name);
+}
+
+/**
+ * Fills `replacesConnectors` from the cached list for each integration that doesn't set it, marking it detected; an
+ * integration that sets it (`[]` for none) keeps its own.
+ */
+export function withDetectedConnectors(integrations: Iterable<Integration>, connectors: readonly AccountConnector[]): void {
+  if (!connectors.length) return;
+  for (const integration of integrations) {
+    if (integration.replacesConnectors !== undefined) continue;
+    const detected = detectConnectors(integration, connectors);
+    if (detected.length) {
+      integration.replacesConnectors = detected;
+      integration.replacesConnectorsDetected = true;
+    }
+  }
+}
