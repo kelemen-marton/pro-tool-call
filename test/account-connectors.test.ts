@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { cachedAccountConnectors, parseMcpList, refreshAccountConnectors, withDetectedConnectors } from '../src/account-connectors.ts';
+import { accountConnectorsListedAt, cachedAccountConnectors, ensureAccountConnectors, parseMcpList, refreshAccountConnectors, withDetectedConnectors } from '../src/account-connectors.ts';
 import { claudeConnectorsCommand, describeReplaced, knownConnectors } from '../src/claude-connectors.ts';
 import { parseProfiles } from '../src/profiles.ts';
 
@@ -46,6 +46,20 @@ describe('account connectors', () => {
     assert.deepEqual((await cachedAccountConnectors(env)).map((c) => c.name), ['Gmail', 'Grafana Cloud', 'Box']);
   });
 
+  it('lists again only when the cache is missing, a day old or from the future, or when forced', async () => {
+    let runs = 0;
+    const run = async () => (runs++, LIST);
+    const day = 24 * 60 * 60 * 1000;
+    await ensureAccountConnectors(env, { run });
+    const at = (await accountConnectorsListedAt(env))!.getTime();
+    await ensureAccountConnectors(env, { run, now: () => at + day - 1 });
+    assert.equal(runs, 1);
+    await ensureAccountConnectors(env, { run, now: () => at + day });
+    await ensureAccountConnectors(env, { run, now: () => at - 1 });
+    await ensureAccountConnectors(env, { run, force: true });
+    assert.equal(runs, 4);
+  });
+
   it('fills replacesConnectors by URL where the profile leaves it unset; a set list, [] included, wins', () => {
     const list = parseMcpList(LIST);
     const all = integrations({ auto: grafana(), mine: grafana({ replacesConnectors: ['Grafana Prod'] }), none: grafana({ replacesConnectors: [] }), other: { mcpMode: 'plain', mcpTools: { url: 'https://other.example.com/mcp' } } });
@@ -59,6 +73,9 @@ describe('account connectors', () => {
     await mkdir(join(dir, 'claude'), { recursive: true });
     await writeFile(join(dir, 'claude', '.claude.json'), JSON.stringify({ claudeAiMcpEverConnected: ['claude.ai Gmail'] }));
     const refresh = () => refreshAccountConnectors(env, async () => LIST);
+    let forced: boolean | undefined;
+    await claudeConnectorsCommand(['list', '--refresh', '--json'], env, { refreshAccountConnectors: async (force) => ((forced = force), undefined) });
+    assert.equal(forced, true);
     assert.match(await claudeConnectorsCommand(['list'], env, { refreshAccountConnectors: refresh }), /Gmail.*\n.*Grafana Cloud.*\n.*Box/);
     assert.deepEqual(await knownConnectors(env), ['Gmail', 'Grafana Cloud', 'Box']);
     await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, { keepConnectors: async () => ['Gmail'], refreshAccountConnectors: refresh });

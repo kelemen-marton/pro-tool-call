@@ -1,8 +1,10 @@
 /**
  * The claude.ai connectors of the user's account, with their URLs, as Claude Code lists them (`claude mcp list`, the
  * only place that has the URLs: Claude Code's files keep only the names of those it has connected). The list is
- * cached in Pro-Tool-Call's config folder (`account-connectors.json`) by `claude-connectors list` and
- * `claude-connectors hide --keep-exceptions`, so reading it costs nothing:
+ * cached in Pro-Tool-Call's config folder (`account-connectors.json`), so reading it costs nothing. `claude mcp list`
+ * takes seconds (it checks each server), so the server refreshes a list older than a day in the background when it
+ * starts, and `claude-connectors list` and `hide --keep-exceptions` run it themselves only when the list is older
+ * (`list --refresh` always does). The list is used where:
  * - `hide --keep-exceptions` denies every account connector, not only those Claude Code has connected;
  * - an integration whose `replacesConnectors` is unset takes over the connectors at its own URL (detected).
  */
@@ -38,12 +40,23 @@ export function parseMcpList(text: string): AccountConnector[] {
   return [...found.values()];
 }
 
-/** Runs `claude mcp list` in an empty folder (so no project's servers start); its output. */
-export const runClaudeMcpList = (env: NodeJS.ProcessEnv = process.env): Promise<string> =>
+/** How old a cached list may be before it is listed again. */
+export const ACCOUNT_CONNECTORS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Runs `claude mcp list` in the system's temporary folder: no project's servers start, and as the folder isn't
+ * trusted, neither do user-level local servers (Claude Code reports them as not checked), so it takes seconds.
+ * In the background, it doesn't keep the process running.
+ */
+export const runClaudeMcpList = (env: NodeJS.ProcessEnv = process.env, background = false): Promise<string> =>
   new Promise((resolve, reject) => {
-    execFile('claude', ['mcp', 'list'], { cwd: tmpdir(), env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) =>
+    const child = execFile('claude', ['mcp', 'list'], { cwd: tmpdir(), env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) =>
       err ? reject(err) : resolve(stdout),
     );
+    if (background) {
+      child.unref();
+      for (const stream of [child.stdin, child.stdout, child.stderr]) (stream as unknown as { unref?: () => void } | null)?.unref?.();
+    }
   });
 
 /** Lists the account's connectors through Claude Code and caches them; undefined when Claude Code can't be run. */
@@ -59,9 +72,32 @@ export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.
   const file = accountConnectorsFile(env);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  await writeFile(temp, `${JSON.stringify({ connectors }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  await writeFile(temp, `${JSON.stringify({ listedAt: new Date().toISOString(), connectors }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   await rename(temp, file);
   return connectors;
+}
+
+/** When the cached list was made; undefined without one. */
+export async function accountConnectorsListedAt(env: NodeJS.ProcessEnv = process.env): Promise<Date | undefined> {
+  try {
+    const value: unknown = JSON.parse(await readFile(accountConnectorsFile(env), 'utf8'));
+    const at = typeof value === 'object' && value !== null ? (value as { listedAt?: unknown }).listedAt : undefined;
+    const date = typeof at === 'string' ? new Date(at) : undefined;
+    return date && !Number.isNaN(date.getTime()) ? date : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lists the connectors again when the cache is missing, older than maxAgeMs or from the future, or when forced. */
+export async function ensureAccountConnectors(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { force?: boolean; maxAgeMs?: number; run?: () => Promise<string>; now?: () => number } = {},
+): Promise<AccountConnector[] | undefined> {
+  const at = await accountConnectorsListedAt(env);
+  const age = at ? (opts.now ?? Date.now)() - at.getTime() : Infinity;
+  if (!opts.force && age >= 0 && age < (opts.maxAgeMs ?? ACCOUNT_CONNECTORS_MAX_AGE_MS)) return undefined;
+  return refreshAccountConnectors(env, opts.run);
 }
 
 /** The cached list; empty before the first refresh. */

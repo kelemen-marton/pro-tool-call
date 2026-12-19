@@ -379,7 +379,7 @@ export function describeConnectors(state: ConnectorsState): string {
 }
 
 const USAGE =
-  'Usage: claude-connectors hide [--all | --keep-exceptions] [--turned-off <connector-id>...] [--turned-on <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json]';
+  'Usage: claude-connectors hide [--all | --keep-exceptions] [--turned-off <connector-id>...] [--turned-on <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json] [--refresh]';
 
 /** Splits `--turned-off a b --turned-on c` (each flag takes the names after it). */
 function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean; scope?: HideScope } {
@@ -404,21 +404,21 @@ export interface ConnectorsDeps {
   keepConnectors?: () => Promise<string[]>;
   /** The plugin servers the profile's integrations relay (`plugin:<plugin>:<server>`), with the integrations. */
   pluginCopies?: () => Promise<Array<{ id: string; by: string[]; how: string }>>;
-  /** Lists the account's connectors through Claude Code and caches them; undefined when it can't. */
-  refreshAccountConnectors?: () => Promise<unknown[] | undefined>;
+  /** Lists the account's connectors through Claude Code and caches them, if the cache is stale or when forced. */
+  refreshAccountConnectors?: (force?: boolean) => Promise<unknown[] | undefined>;
 }
 
 export async function claudeConnectorsCommand(args: string[], env: NodeJS.ProcessEnv = process.env, deps: ConnectorsDeps = {}): Promise<string> {
   const [action = 'status', ...extra] = args;
   if (action === 'list') {
-    if (extra.some((a) => a !== '--json')) throw new Error(USAGE);
-    await deps.refreshAccountConnectors?.();
+    if (extra.some((a) => a !== '--json' && a !== '--refresh')) throw new Error(USAGE);
+    await deps.refreshAccountConnectors?.(extra.includes('--refresh'));
     const candidates = await connectorCandidates(env);
     // The account's connectors Claude Code hasn't connected yet, as `claude mcp list` listed them.
     const listed = new Set(candidates.filter((c) => c.source === 'claude.ai').map((c) => c.name));
     const more = (await cachedAccountConnectors(env)).filter((c) => !listed.has(c.name)).map((c) => ({ name: c.name, source: 'claude.ai' as const }));
     candidates.splice(listed.size, 0, ...more);
-    if (extra.length) return JSON.stringify(candidates);
+    if (extra.includes('--json')) return JSON.stringify(candidates);
     return candidates.length
       ? `Connectors and MCP servers on this computer, for replacesConnectors (claude.ai ones as far as Claude Code has connected them):\n${numberedCandidates(candidates)}`
       : "No connectors or MCP servers found in Claude Code's or Claude Desktop's files; use the names in Claude's + menu.";
