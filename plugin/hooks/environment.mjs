@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
+import { environmentPlugins } from './plugins.mjs';
 
 const APP_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const ENV_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -105,7 +106,8 @@ export async function environmentCheck(env, configDir, appDir) {
   else if (defaultOption) [environment, chosenBy] = [defaultOption, 'the Environment option'];
   else if (names.includes('default')) [environment, chosenBy] = ['default', 'the default'];
   else [environment, chosenBy] = [ALL, 'no environment chosen'];
-  return { environment, chosenBy, ...(claude ? { claudeEnvironment: claude } : {}), warnings };
+  const plugins = environment === ALL ? undefined : environmentPlugins(profile.environments, environment);
+  return { environment, chosenBy, ...(claude ? { claudeEnvironment: claude } : {}), ...(plugins !== undefined ? { plugins } : {}), warnings };
 }
 
 /**

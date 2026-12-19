@@ -466,9 +466,14 @@ const EnvironmentSchema = z.union([
       select: z.string().max(2000).optional(),
       /** Per local agent: this environment's own instance. */
       instances: z.record(z.string(), InstanceSchema).optional(),
+      /**
+       * The Claude Code plugins a folder using this environment enables, by name or `<name>@<marketplace>`,
+       * comma-separated, `!` to leave one out; written by `environments apply`. Unset: plugins aren't managed.
+       */
+      plugins: z.string().max(2000).optional(),
     })
     .strict()
-    .refine((e) => e.select !== undefined || e.extends !== undefined, 'needs "select", "extends" or both'),
+    .refine((e) => e.select !== undefined || e.extends !== undefined || e.plugins !== undefined, 'needs "select", "extends" or "plugins"'),
 ]);
 type EnvironmentInput = z.infer<typeof EnvironmentSchema>;
 
@@ -633,6 +638,8 @@ export interface Profiles {
   environmentDescriptions?: Record<string, string>;
   /** The environment each one extends, where it does. */
   environmentParents?: Record<string, string>;
+  /** Per environment that manages plugins: its `plugins` selector, after the ones it extends. */
+  environmentPlugins?: Record<string, string>;
   /** The environment per Claude Desktop saved environment, by its name (`claudeEnvironments`). */
   claudeEnvironments?: Record<string, string>;
   /** Why the profile file's local servers were left out, when they were. */
@@ -1128,6 +1135,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
   let environmentInstances: Record<string, Record<string, LocalInstance>> | undefined;
   let environmentDescriptions: Record<string, string> | undefined;
   let environmentParents: Record<string, string> | undefined;
+  let environmentPlugins: Record<string, string> | undefined;
   const definitions = parsed.data.environments ?? {};
   for (const env of Object.keys(definitions)) {
     if (!ENVIRONMENT_NAME.test(env)) throw new Error(`Invalid ${source}: environment names must be lowercase letters, digits, - and _ (got "${env}")`);
@@ -1136,6 +1144,8 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
   for (const [env, definition] of Object.entries(definitions)) {
     const { select, instances } = resolveEnvironment(definitions, env, source);
     (environments ??= {})[env] = select;
+    const plugins = resolvePlugins(definitions, env);
+    if (plugins !== undefined) (environmentPlugins ??= {})[env] = plugins;
     if (typeof definition !== 'string') {
       if (definition.description) (environmentDescriptions ??= {})[env] = definition.description;
       if (definition.extends) (environmentParents ??= {})[env] = definition.extends;
@@ -1156,6 +1166,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     ...(environmentInstances ? { environmentInstances } : {}),
     ...(environmentDescriptions ? { environmentDescriptions } : {}),
     ...(environmentParents ? { environmentParents } : {}),
+    ...(environmentPlugins ? { environmentPlugins } : {}),
     ...(claudeEnvironments && Object.keys(claudeEnvironments).length ? { claudeEnvironments } : {}),
     ...(terminalClients ? { terminalClients } : {}),
     ...(logPayloads !== undefined ? { logPayloads } : {}),
@@ -1197,6 +1208,25 @@ function resolveEnvironment(
   const inherited = Object.fromEntries(Object.entries(parent.instances ?? {}).filter(([agent]) => !overridden.has(agent)));
   const instances = Object.keys(inherited).length || definition.instances ? { ...inherited, ...definition.instances } : undefined;
   return { select: [parent.select, own].filter((s) => s.trim()).join(', '), ...(instances ? { instances } : {}) };
+}
+
+/**
+ * An environment's `plugins`, after those of the environments it extends (so `!x` can drop a parent's); undefined
+ * when none in the chain says. The chain was checked by resolveEnvironment.
+ */
+function resolvePlugins(definitions: Record<string, EnvironmentInput>, env: string): string | undefined {
+  const parts: string[] = [];
+  let seen = false;
+  for (let name: string | undefined = env, depth = 0; name !== undefined && depth <= MAX_EXTENDS_DEPTH; depth++) {
+    const definition: EnvironmentInput | undefined = definitions[name];
+    if (definition === undefined || typeof definition === 'string') break;
+    if (definition.plugins !== undefined) {
+      seen = true;
+      parts.unshift(definition.plugins);
+    }
+    name = definition.extends;
+  }
+  return seen ? parts.filter((p) => p.trim()).join(', ') : undefined;
 }
 
 /** Built-in configuration when no profile file exists: just Rovo. */

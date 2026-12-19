@@ -840,7 +840,7 @@ A project or client environment should load only the integrations and sites it u
 | unset or `true` | an unknown name | Nothing (a typo should not load the wrong tools) |
 | `false`, or any other value | ignored | Nothing |
 
-An environment can also be an object with `select`, a `description` (what it is for, up to 500 characters) and `extends`, which starts from another environment: its selectors come first, the environment's own follow (so `!x` can drop what the parent selects), and its own instances (see [Local servers](#local-servers)) replace the parent's. A change to the parent applies to every environment that extends it. Loops and chains deeper than 10 are refused.
+An environment can also be an object with `select`, `plugins` (see [Plugins per environment](#environments-which-integrations-load-where)), a `description` (what it is for, up to 500 characters) and `extends`, which starts from another environment: its selectors come first, the environment's own follow (so `!x` can drop what the parent selects), and its own instances (see [Local servers](#local-servers)) replace the parent's. A change to the parent applies to every environment that extends it. Loops and chains deeper than 10 are refused.
 
 ```json
 "environments": {
@@ -874,6 +874,24 @@ Sign-ins and cached tool lists belong to an integration and site, not to an envi
 `ptc environments use "my-app [local]" payments` writes that entry for you (shown first, then written once you confirm or with `--yes`; the old file is kept as `.bak`), and `--clear` removes it. It checks both names against the profile and Claude Desktop's saved environments. A `PTC_ENV` set in the saved environment (or the project's settings) wins over the entry: it is taken as the newer choice, and the entry as a stale copy, with a warning to update or remove it; the command names open sessions it won't reach for that reason. `ptc environments use --session <env>` (or `--clear`) applies to the current session only: it finds the session through `CLAUDE_CODE_HOST_SESSION_ID`, which Claude Desktop's Code tab sets, or `--session-id <id>` from a terminal. The override is kept in the config folder's `run/sessions/`, not in the profile; it survives a reconnect and is removed once the session is gone. `ptc environments which` shows each step for the current session, and `ptc environments` lists the entries and the saved environments. There is no MCP tool for this: a switch can start local servers with access to other folders, so it stays your action.
 
 The saved environment is found, read-only, in Claude Desktop's data folder (`claude-code-sessions/` and `ccd-session-presets.json`; the file with the saved variables is never read): `~/Library/Application Support/Claude` on macOS, where this is tested, and Electron's default elsewhere, untested: `%APPDATA%\Claude` on Windows, `~/.config/Claude` on Linux (if Claude Desktop runs there). On Windows the folder check ignores case and separators. If the folder, the files or the session's variables aren't found, step 3 is skipped with a note in the log. The session record must be for the folder the server runs in (`CLAUDE_PROJECT_DIR`), so a project can't borrow another folder's entry. In Claude Code in a terminal, step 3 is skipped. Names that match no environment, entries that match no saved environment, a session override that wins over a different `PTC_ENV`, and a `PTC_ENV` that wins over a different entry are warned about in the log, the server instructions, at the top of `list_agents`, by the plugin when a session starts, and by `ptc environments`, `ptc integrations` and `ptc overview`. An unknown environment at the winning step still loads nothing.
+
+**Plugins per environment.** Only Claude Code loads plugins (their skills, commands, hooks and language servers), so
+an environment can also say which ones a project folder enables, in `plugins`: names or `<name>@<marketplace>`,
+comma-separated, `!` to leave one out, after those of the environment it `extends`:
+
+```json
+"web": { "extends": "app-dev", "plugins": "frontend-design, typescript-lsp, cloudflare, !data" }
+```
+
+`ptc environments apply [<folder>]` (the current folder by default) writes the choice into the folder's
+`.claude/settings.local.json`, under `enabledPlugins`: every installed plugin on or off, those from Claude Code's
+registry (`<name>@<marketplace>`) and those synced from your account (`<name>@synced`). Built-in plugins and the skills
+folder aren't managed; Pro-Tool-Call's own plugin stays on. It uses the environment `environments which` resolves, or
+`--env <env>`, shows the change and writes it once you confirm (or with `--yes`), keeping the folder's other settings and
+the old file as `.bak`. Run `/reload-plugins` in open sessions afterwards. An environment without `plugins` leaves
+plugins alone. `environments which` and the plugin's start-up message say when the folder's plugins differ from its
+environment's. The settings file belongs to the folder, so Claude environments sharing a folder share its plugins, and a
+session override doesn't change them.
 
 ### Overview: every integration and how it is reached
 

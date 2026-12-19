@@ -5,6 +5,7 @@
  *   environments use "<Claude environment>" <env> | --clear  the profile's claudeEnvironments entry (shown, confirmed, .bak kept)
  *   environments use --session <env> | --clear              this session's override, in run/sessions/ (not the profile)
  *   environments which                                      the resolution for this session, step by step
+ *   environments apply [<folder>] [--env <env>] [--yes]     the environment's plugins, into the folder's settings.local.json
  *
  * `--session-id <id>` names the session from a plain terminal; inside a Claude Code session its
  * `CLAUDE_CODE_HOST_SESSION_ID` does. Switching is the user's action: no MCP tool does it.
@@ -24,12 +25,16 @@ import { ALL_ENVIRONMENT, loadProfiles, type Profiles } from './profiles.ts';
 import { runningServers, type RunRecord } from './runtime.ts';
 import { clearOverride, pruneOverrides, readOverride, writeOverride } from './session-override.ts';
 import { DISPLAY_NAME } from './meta.ts';
+import { applyPlugins, choosePlugins, installedPlugins, pluginDrift } from './environment-plugins.ts';
+import { resolve } from 'node:path';
+import { stat } from 'node:fs/promises';
 
 export const ENVIRONMENTS_USAGE = [
   'Usage: environments [list]',
   '       environments use "<Claude environment>" (<environment> | --clear) [--yes]',
   '       environments use --session (<environment> | --clear) [--session-id <id>]',
   '       environments which [--session-id <id>] [--json]',
+  '       environments apply [<folder>] [--env <environment>] [--session-id <id>] [--yes]',
 ].join('\n');
 
 /** The Claude session in `env`, when it names a valid one. */
@@ -59,6 +64,7 @@ interface Parsed {
   clear: boolean;
   yes: boolean;
   json: boolean;
+  environment?: string;
 }
 
 function parse(args: string[]): Parsed {
@@ -74,6 +80,11 @@ function parse(args: string[]): Parsed {
     else if (arg === '--clear') out.clear = true;
     else if (arg === '--yes' || arg === '-y') out.yes = true;
     else if (arg === '--json') out.json = true;
+    else if (arg === '--env') {
+      const name = args[++i];
+      if (!name) throw new Error(`--env needs an environment.\n${ENVIRONMENTS_USAGE}`);
+      out.environment = name;
+    }
     else if (arg.startsWith('-') && arg !== '-') throw new Error(`Unknown option ${arg}.\n${ENVIRONMENTS_USAGE}`);
     else out.positional.push(arg);
   }
@@ -106,8 +117,11 @@ export async function environmentsCommand(args: string[], deps: EnvironmentsDeps
       if (flags.session || flags.sessionId) return useForSession(flags, deps, env, appDir, records);
       return useForClaudeEnvironment(flags, deps, saved?.map((s) => s.name), records);
     case 'which':
-      if (flags.positional.length || flags.clear || flags.yes) throw new Error(ENVIRONMENTS_USAGE);
+      if (flags.positional.length || flags.clear || flags.yes || flags.environment) throw new Error(ENVIRONMENTS_USAGE);
       return which(flags, deps, env, appDir, records);
+    case 'apply':
+      if (flags.positional.length > 1 || flags.clear || flags.session || flags.json) throw new Error(ENVIRONMENTS_USAGE);
+      return apply(flags, deps, env, appDir, records);
     default:
       throw new Error(ENVIRONMENTS_USAGE);
   }
@@ -234,7 +248,47 @@ async function which(flags: Parsed, deps: EnvironmentsDeps, env: NodeJS.ProcessE
   const choice = chooseEnvironment(profiles, variables, inputs);
   const result: Resolution = { session, choice, servers, ...(claudeNote ? { claudeNote } : {}) };
   if (flags.json) return JSON.stringify(result, null, 2);
-  return describeResolution(result, profiles);
+  const folder = env[PROJECT_VAR] ?? deps.cwd ?? process.cwd();
+  return [describeResolution(result, profiles), await describePlugins(profiles, loaded(choice, profiles), folder, env)].filter(Boolean).join('\n');
+}
+
+/** The environment a choice loads by name; undefined for everything. */
+const loaded = (choice: Choice, profiles: Profiles): string | undefined =>
+  choice.requested ?? (Object.hasOwn(profiles.environments ?? {}, DEFAULT_ENVIRONMENT) ? DEFAULT_ENVIRONMENT : undefined);
+
+/** For `which`: whether the folder's plugins match the environment's, when it manages them. */
+async function describePlugins(profiles: Profiles, environment: string | undefined, folder: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const selector = environment ? profiles.environmentPlugins?.[environment] : undefined;
+  if (selector === undefined) return `Plugins: not managed by environment ${environment ?? 'all'} (it has no "plugins").`;
+  const choice = choosePlugins(selector, await installedPlugins(env));
+  const drift = await pluginDrift(folder, choice).catch((err: Error) => [`can't read the folder's settings: ${err.message}`]);
+  return [
+    drift.length
+      ? `Plugins: ${folder} differs from environment ${environment}: ${drift.join('; ')}. "environments apply" writes them, then /reload-plugins.`
+      : `Plugins: ${folder} enables environment ${environment}'s plugins.`,
+    ...(choice.unknown.length ? [`Warning: environment ${environment}'s plugins names ones that aren't installed: ${choice.unknown.join(', ')}.`] : []),
+  ].join('\n');
+}
+
+/** `apply [<folder>] [--env <env>]`: the environment's plugins into the folder's settings.local.json. */
+async function apply(flags: Parsed, deps: EnvironmentsDeps, env: NodeJS.ProcessEnv, appDir: string | undefined, records: () => Promise<RunRecord[]>): Promise<string> {
+  if (!flags.yes && deps.interactive === false) throw new Error("Pass --yes to change the folder's settings without a terminal to confirm on");
+  const folder = resolve(flags.positional[0] ?? env[PROJECT_VAR] ?? deps.cwd ?? process.cwd());
+  if (!(await stat(folder).then((s) => s.isDirectory(), () => false))) throw new Error(`${folder} is not a folder`);
+  const profiles = await loadProfiles(deps.file);
+  let environment: string | undefined;
+  if (flags.environment) environment = checkEnvironment(profiles, flags.environment);
+  else {
+    // The environment `which` resolves for this session (or this command's environment variables).
+    const resolution = JSON.parse(await which({ ...flags, json: true }, deps, env, appDir, records)) as Resolution;
+    environment = loaded(resolution.choice, profiles);
+  }
+  const selector = environment ? profiles.environmentPlugins?.[environment] : undefined;
+  if (selector === undefined) return `Environment ${environment ?? 'all'} doesn't manage plugins (it has no "plugins"): nothing to write.`;
+  const choice = choosePlugins(selector, await installedPlugins(env));
+  const lines = choice.unknown.length ? [`Warning: environment ${environment}'s plugins names ones that aren't installed: ${choice.unknown.join(', ')}.`] : [];
+  await applyPlugins(folder, choice, { confirm: deps.confirm, show: deps.show, yes: flags.yes });
+  return lines.join('\n');
 }
 
 function describeResolution({ session, choice, servers, claudeNote }: Resolution, profiles: Profiles): string {
