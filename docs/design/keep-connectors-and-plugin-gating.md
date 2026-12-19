@@ -24,7 +24,7 @@ Tested with Claude Code and the Claude desktop app's Code tab, macOS, December 2
 | --- | --- | --- |
 | `ENABLE_CLAUDEAI_MCP_SERVERS=false` or `disableClaudeAiConnectors` | Every connector off, vendor-served ones included | Not tested |
 | `deniedMcpServers: [{"serverName": "claude.ai <connector>"}]` in a project's `.claude/settings.local.json` | That connector off, the rest on | **Ignored**: the connector stays connected |
-| `deniedMcpServers: [{"serverName": "plugin:<plugin>:<server>"}]` | That plugin server off, the plugin's other servers on | The server was absent (see Open questions) |
+| `deniedMcpServers: [{"serverName": "plugin:<plugin>:<server>"}]` | That plugin server off, the plugin's other servers on | Same |
 | `deniedMcpServers: [{"serverUrl": "https://host/*"}]` | Every copy of the server off: connector and plugin alike | Connector not blocked |
 | `deniedMcpServers` entry with a short name (`"Gmail"`, `"hex"`) | No match | |
 | `allowedMcpServers` in a project file | Blocked every server, even those listed | |
@@ -132,8 +132,5 @@ description budget and wrong picks become the problem. It is left for a later no
 
 ## Open questions
 
-- **Code tab and plugin servers.** In the Code tab probe, the two denied plugin servers were absent and other servers of
-  the same plugin were present, which suggests the deny-list works for plugin servers there. Confirm with a positive
-  control: the same folder without the entries.
 - **Code tab and `disableClaudeAiConnectors`.** Not tested.
 - **Windows and Linux.** Not tested.
