@@ -60,6 +60,25 @@ describe('account connectors', () => {
     assert.equal(runs, 4);
   });
 
+  it('lists again when Claude Code has connected a connector the list lacks, once', async () => {
+    let runs = 0;
+    let output = LIST;
+    const run = async () => (runs++, output);
+    const connect = (...names: string[]) =>
+      mkdir(join(dir, 'claude'), { recursive: true }).then(() => writeFile(join(dir, 'claude', '.claude.json'), JSON.stringify({ claudeAiMcpEverConnected: names.map((n) => `claude.ai ${n}`) })));
+    // Old Name is gone from the account but stays in Claude Code's file.
+    await connect('Gmail', 'Old Name');
+    await ensureAccountConnectors(env, { run });
+    await ensureAccountConnectors(env, { run });
+    assert.equal(runs, 1);
+    await connect('Gmail', 'Old Name', 'Linear');
+    output = `${LIST}\nclaude.ai Linear: https://mcp.linear.app/mcp - ✓ Connected`;
+    await ensureAccountConnectors(env, { run });
+    assert.deepEqual((await cachedAccountConnectors(env)).map((c) => c.name), ['Gmail', 'Grafana Cloud', 'Box', 'Linear']);
+    await ensureAccountConnectors(env, { run });
+    assert.equal(runs, 2);
+  });
+
   it('fills replacesConnectors by URL where the profile leaves it unset; a set list, [] included, wins', () => {
     const list = parseMcpList(LIST);
     const all = integrations({ auto: grafana(), mine: grafana({ replacesConnectors: ['Grafana Prod'] }), none: grafana({ replacesConnectors: [] }), other: { mcpMode: 'plain', mcpTools: { url: 'https://other.example.com/mcp' } } });

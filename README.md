@@ -181,9 +181,11 @@ Where an integration doesn't set `replacesConnectors`, Pro-Tool-Call fills it in
 integration's own URL (scheme, host and path compared), as `ptc integrations` shows with "detected". Claude Code's files
 keep only the names of connectors it has connected, so Pro-Tool-Call asks Claude Code for every connector of the
 account with its URL (`claude mcp list`, run in the temporary folder, where it takes a few seconds) and keeps the list
-in the config folder (`account-connectors.json`); detection reads that list. The server lists them again in the
-background when it starts and the list is a day old; `ptc claude-connectors list` and `hide --keep-exceptions` do it
-themselves only then, and `list --refresh` always. A connector
+in the config folder (`account-connectors.json`); detection reads that list. The list is made again when it is a day
+old, or when Claude Code has connected a connector it lacks (a connector added to the account, once a session has
+loaded it): in the background when the server starts, or by `ptc claude-connectors list` and `hide --keep-exceptions`
+before they use it; `list --refresh` always makes it again. Running servers pick up a new list, from any of these, as
+they pick up an edited profile. A connector
 that wraps the same service behind another URL isn't found: name it yourself. A set list wins, `[]` included.
 
 Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the

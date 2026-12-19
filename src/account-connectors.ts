@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configDir } from './config.ts';
+import { connectorCandidates } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { integrationKeys, urlKey } from './plugin-servers.ts';
 import type { Integration } from './profiles.ts';
@@ -72,7 +73,10 @@ export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.
   const file = accountConnectorsFile(env);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  await writeFile(temp, `${JSON.stringify({ listedAt: new Date().toISOString(), connectors }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  // Also those Claude Code had connected by then: one the account no longer has stays in Claude Code's files, and
+  // mustn't make every later check list again.
+  const connected = await connectedNames(env);
+  await writeFile(temp, `${JSON.stringify({ listedAt: new Date().toISOString(), connectors, connected }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   await rename(temp, file);
   return connectors;
 }
@@ -89,15 +93,37 @@ export async function accountConnectorsListedAt(env: NodeJS.ProcessEnv = process
   }
 }
 
-/** Lists the connectors again when the cache is missing, older than maxAgeMs or from the future, or when forced. */
+/**
+ * Lists the connectors again when forced, or when the cache is missing, older than maxAgeMs, from the future, or
+ * lacks a connector Claude Code has connected since (a connector added to the account shows up there once a session
+ * loads it).
+ */
 export async function ensureAccountConnectors(
   env: NodeJS.ProcessEnv = process.env,
   opts: { force?: boolean; maxAgeMs?: number; run?: () => Promise<string>; now?: () => number } = {},
 ): Promise<AccountConnector[] | undefined> {
   const at = await accountConnectorsListedAt(env);
   const age = at ? (opts.now ?? Date.now)() - at.getTime() : Infinity;
-  if (!opts.force && age >= 0 && age < (opts.maxAgeMs ?? ACCOUNT_CONNECTORS_MAX_AGE_MS)) return undefined;
+  const fresh = age >= 0 && age < (opts.maxAgeMs ?? ACCOUNT_CONNECTORS_MAX_AGE_MS);
+  if (!opts.force && fresh && !(await missingConnectors(env)).length) return undefined;
   return refreshAccountConnectors(env, opts.run);
+}
+
+const connectedNames = async (env: NodeJS.ProcessEnv): Promise<string[]> =>
+  (await connectorCandidates(env)).filter((c) => c.source === 'claude.ai').map((c) => c.name);
+
+/** Connectors Claude Code has connected since the list was made that the list lacks. */
+export async function missingConnectors(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  let seen: unknown[] = [];
+  try {
+    const value: unknown = JSON.parse(await readFile(accountConnectorsFile(env), 'utf8'));
+    const list = typeof value === 'object' && value !== null ? (value as { connected?: unknown }).connected : undefined;
+    if (Array.isArray(list)) seen = list;
+  } catch {
+    // No list yet: everything is missing, and the age check lists anyway.
+  }
+  const known = new Set([...(await cachedAccountConnectors(env)).map((c) => c.name), ...seen.filter((n): n is string => typeof n === 'string')]);
+  return (await connectedNames(env)).filter((name) => !known.has(name));
 }
 
 /** The cached list; empty before the first refresh. */
