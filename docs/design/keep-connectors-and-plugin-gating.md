@@ -22,7 +22,7 @@ Tested with Claude Code and the Claude desktop app's Code tab, macOS, December 2
 
 | Control | Terminal Claude Code | Code tab |
 | --- | --- | --- |
-| `ENABLE_CLAUDEAI_MCP_SERVERS=false` or `disableClaudeAiConnectors` | Every connector off, vendor-served ones included | Not tested |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` or `disableClaudeAiConnectors` | Every connector off, vendor-served ones included | `disableClaudeAiConnectors` in a project's `settings.local.json` **ignored**: every connector stays connected |
 | `deniedMcpServers: [{"serverName": "claude.ai <connector>"}]` in a project's `.claude/settings.local.json` | That connector off, the rest on | **Ignored**: the connector stays connected |
 | `deniedMcpServers: [{"serverName": "plugin:<plugin>:<server>"}]` | That plugin server off, the plugin's other servers on | Same |
 | `deniedMcpServers: [{"serverUrl": "https://host/*"}]` | Every copy of the server off: connector and plugin alike | Connector not blocked |
@@ -31,7 +31,7 @@ Tested with Claude Code and the Claude desktop app's Code tab, macOS, December 2
 | `enabledPlugins` in a project's `settings.local.json` | Overrides the user level, by the client's documentation; applies on `/reload-plugins` or the next session | Same |
 | Per-session connector switch | None | The app's tool switches one connector for one session |
 
-No hook output turns servers or plugins on or off at runtime. Pro-Tool-Call's own relays are not affected by any of
+So in the Code tab, connectors can only be switched by the app's per-session tool; settings files don't reach them. No hook output turns servers or plugins on or off at runtime. Pro-Tool-Call's own relays are not affected by any of
 these: the client sees only Pro-Tool-Call's server.
 
 ## 1. `hide` with kept connectors
@@ -132,5 +132,4 @@ description budget and wrong picks become the problem. It is left for a later no
 
 ## Open questions
 
-- **Code tab and `disableClaudeAiConnectors`.** Not tested.
 - **Windows and Linux.** Not tested.
