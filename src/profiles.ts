@@ -9,6 +9,7 @@ import { constants as fsConstants, type Stats } from 'node:fs';
 import { dirname } from 'node:path';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { z } from 'zod';
+import { cachedAccountConnectors, withDetectedConnectors } from './account-connectors.ts';
 import { assertSecureUrl } from './http.ts';
 import { A2A_METHODS, TOOL_NAME, toolNames, type ToolMap } from './mcp-tools.ts';
 import { MAX_PLAIN_TOOLS } from './answers.ts';
@@ -617,6 +618,8 @@ export interface Integration {
   instructions?: string;
   /** claude.ai connectors this integration takes over, by the name in Claude's + menu; empty for none, unset when not said. */
   replacesConnectors?: string[];
+  /** Set when `replacesConnectors` was found from the connectors' URLs, not set in the profile. */
+  replacesConnectorsDetected?: boolean;
   /** Plugin servers (`<plugin>:<server>`) this integration replaces; unset, they are detected by URL or command. */
   replacesPluginServers?: string[];
   /** Which tools run on several sites at once (plain MCP mode). */
@@ -1299,7 +1302,10 @@ export async function loadProfiles(file: string, deps?: OwnershipDeps): Promise<
   } catch (err) {
     throw new Error(`${file} is not valid JSON: ${(err as Error).message}`);
   }
-  return checkLocalServers(parseProfiles(raw, file), file, deps, read.stats);
+  const profiles = await checkLocalServers(parseProfiles(raw, file), file, deps, read.stats);
+  // Where the profile doesn't say which connectors an integration takes over, the ones at its own URL.
+  withDetectedConnectors(profiles.integrations.values(), await cachedAccountConnectors());
+  return profiles;
 }
 
 /** Reads a secret from its (prefixed) environment variable. */

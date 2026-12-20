@@ -174,8 +174,19 @@ them in its `replacesConnectors`, as they appear in Claude's **+** menu. `overvi
 the integration that replaces it:
 
 ```json
-"grafana": { "mcp": "https://mcp.grafana.com/mcp", "mcpMode": "plain", "replacesConnectors": ["Grafana Cloud"] }
+"grafana": { "mcpMode": "plain", "mcpTools": { "url": "https://mcp.grafana.com/mcp" }, "replacesConnectors": ["Grafana Cloud"] }
 ```
+
+Where an integration doesn't set `replacesConnectors`, Pro-Tool-Call fills it in from the connectors served at the
+integration's own URL (scheme, host and path compared), as `ptc integrations` shows with "detected". Claude Code's files
+keep only the names of connectors it has connected, so Pro-Tool-Call asks Claude Code for every connector of the
+account with its URL (`claude mcp list`, run in the temporary folder, where it takes a few seconds) and keeps the list
+in the config folder (`account-connectors.json`); detection reads that list. The list is made again when it is a day
+old, or when Claude Code has connected a connector it lacks (a connector added to the account, once a session has
+loaded it): in the background when the server starts, or by `ptc claude-connectors list` and `hide --keep-exceptions`
+before they use it; `list --refresh` always makes it again. Running servers pick up a new list, from any of these, as
+they pick up an edited profile. A connector
+that wraps the same service behind another URL isn't found: name it yourself. A set list wins, `[]` included.
 
 Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the
 **+** menu, under the extension) with the same modes. A chat can't reach the account's switches, so the prompt saves the
@@ -706,7 +717,7 @@ When the same MCP server runs as several instances (stage and production, or one
 - **`auth`** per site overrides the integration's, for instances with their own client registration or API key. Each site has its own sign-in, stored as `<integration>@<label>.json`.
 - **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions.
   **`replacesConnectors`** (up to 20 names; `[]` for none) names the claude.ai connectors, or Claude Code and Claude
-  Desktop MCP servers, that the integration takes over, set when the integration is added (see below). `ptc integrations` lists it for each integration, and those
+  Desktop MCP servers, that the integration takes over, set when the integration is added (see below), or detected by URL when unset (see [Which connectors to switch](#registering-with-a-client)). `ptc integrations` lists it for each integration, and those
   where it isn't set yet. The `connectors` prompt ([Registering with a client](#registering-with-a-client)) lists them to switch, and `overview` groups them with the integration. Integration-level **`tags`** apply to all of the integration's sites, for [environments](#environments-which-integrations-load-where).
 - Named sites are for plain MCP mode; A2A agents list sites as hostnames, as before. `siteIdentity` needs hostname sites.
 

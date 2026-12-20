@@ -17,7 +17,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -42,6 +42,7 @@ import { DRAIN_LIMIT_MS, LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Se
 import { ConnectionPool } from './pool.ts';
 import { activate, checkEnvironments, chooseEnvironment, claudeEnvironmentProblems, describeActivation, describeEnvironments, describeLocalServers, type Activation, type ChoiceInputs } from './activation.ts';
 import { ACCOUNT_VAR, claudeAppDir, claudeEnvironmentOf, presetsFile, savedEnvironments, sessionGone } from './claude-app.ts';
+import { accountConnectorsFile, ensureAccountConnectors, runClaudeMcpList } from './account-connectors.ts';
 import { describeClaudeEnvironments, environmentsCommand, sessionOf } from './environments.ts';
 import { overrideFile, pruneOverrides, readOverride, sessionsDir } from './session-override.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
@@ -254,6 +255,7 @@ async function main(argv: string[]): Promise<void> {
     const out = await claudeConnectorsCommand(argv.slice(1), process.env, {
       keepConnectors: async () => (await loadProfiles(config.profilesFile)).keepConnectors ?? [],
       pluginCopies: async () => replacedPluginServers((await loadProfiles(config.profilesFile)).integrations.values(), await pluginServers()),
+      refreshAccountConnectors: (force) => ensureAccountConnectors(process.env, { force }),
     });
     // JSON is for scripts: stdout, without the log prefix.
     if (argv.includes('--json')) process.stdout.write(`${out}\n`);
@@ -375,6 +377,9 @@ async function main(argv: string[]): Promise<void> {
         createHash('sha256')
           .update((await readProfileFile(file))?.text ?? '')
           .update('\0')
+          // Detected replacesConnectors come from the account's connectors: a new list is a new reading.
+          .update(await readFile(accountConnectorsFile(), 'utf8').catch(() => ''))
+          .update('\0')
           .update(JSON.stringify(given ?? (await inputs())))
           .digest('hex');
       const activationNote = describeActivation(activation, profiles);
@@ -442,6 +447,8 @@ async function main(argv: string[]): Promise<void> {
         watchConnectorsMode((mode) => standby.set(mode === 'show')),
         // Edits to the profile file are served without a restart, once they can be read and checked.
         watchProfileFile(envConfig.profilesFile, spread('The profile file changed')),
+        // A new list of the account's connectors (from any process): detected replacesConnectors may change.
+        watchProfileFile(accountConnectorsFile(), spread("The account's connectors changed")),
         // Only this session's override: no other session switches.
         ...(session ? [watchProfileFile(overrideFile(session), () => void live.reload("This session's environment override changed"))] : []),
         // A saved environment renamed in Claude Desktop: its entry may now match, or no longer.
@@ -459,6 +466,9 @@ async function main(argv: string[]): Promise<void> {
           : []),
       ];
       await server.connect(new StdioServerTransport());
+      // The account's connectors and their URLs, for detecting replacesConnectors and for hide --keep-exceptions:
+      // listed again in the background once a day, never holding up the start or the exit.
+      void ensureAccountConnectors(process.env, { run: () => runClaudeMcpList(process.env, true) }).catch(() => undefined);
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
       process.stdin.once('end', () => {

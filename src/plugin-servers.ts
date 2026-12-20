@@ -130,7 +130,7 @@ export function commandKey(command: string, args: readonly string[]): string {
 }
 
 /** The URLs and commands an integration reaches its server or sites at. */
-function integrationKeys(integration: Integration): Set<string> {
+export function integrationKeys(integration: Integration): Set<string> {
   const keys = new Set<string>();
   const add = (raw: string | undefined) => {
     const key = raw ? urlKey(raw) : undefined;

@@ -32,6 +32,7 @@ import { APP_NAME, CLI_NAME, DISPLAY_NAME } from './meta.ts';
 import type { Integration } from './profiles.ts';
 import { connectorCandidates, numberedCandidates } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
+import { cachedAccountConnectors } from './account-connectors.ts';
 
 export const CONNECTORS_VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 /** The plugin as this repository's marketplace (`.claude-plugin/marketplace.json`) installs it. */
@@ -194,7 +195,9 @@ export async function connectorsState(env: NodeJS.ProcessEnv = process.env): Pro
 
 /** The claude.ai connectors Claude Code has connected on this computer, by name (without "claude.ai "). */
 export async function knownConnectors(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
-  return (await connectorCandidates(env)).filter((c) => c.source === 'claude.ai').map((c) => c.name);
+  // Those Claude Code has connected, and the account's others as `claude mcp list` last listed them.
+  const names = (await connectorCandidates(env)).filter((c) => c.source === 'claude.ai').map((c) => c.name);
+  return [...new Set([...names, ...(await cachedAccountConnectors(env)).map((c) => c.name)])];
 }
 
 /** The claude.ai connectors named in the settings' `deniedMcpServers`, by anyone. */
@@ -376,7 +379,7 @@ export function describeConnectors(state: ConnectorsState): string {
 }
 
 const USAGE =
-  'Usage: claude-connectors hide [--all | --keep-exceptions] [--turned-off <connector-id>...] [--turned-on <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json]';
+  'Usage: claude-connectors hide [--all | --keep-exceptions] [--turned-off <connector-id>...] [--turned-on <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json] [--refresh]';
 
 /** Splits `--turned-off a b --turned-on c` (each flag takes the names after it). */
 function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean; scope?: HideScope } {
@@ -401,14 +404,21 @@ export interface ConnectorsDeps {
   keepConnectors?: () => Promise<string[]>;
   /** The plugin servers the profile's integrations relay (`plugin:<plugin>:<server>`), with the integrations. */
   pluginCopies?: () => Promise<Array<{ id: string; by: string[]; how: string }>>;
+  /** Lists the account's connectors through Claude Code and caches them, if the cache is stale or when forced. */
+  refreshAccountConnectors?: (force?: boolean) => Promise<unknown[] | undefined>;
 }
 
 export async function claudeConnectorsCommand(args: string[], env: NodeJS.ProcessEnv = process.env, deps: ConnectorsDeps = {}): Promise<string> {
   const [action = 'status', ...extra] = args;
   if (action === 'list') {
-    if (extra.some((a) => a !== '--json')) throw new Error(USAGE);
+    if (extra.some((a) => a !== '--json' && a !== '--refresh')) throw new Error(USAGE);
+    await deps.refreshAccountConnectors?.(extra.includes('--refresh'));
     const candidates = await connectorCandidates(env);
-    if (extra.length) return JSON.stringify(candidates);
+    // The account's connectors Claude Code hasn't connected yet, as `claude mcp list` listed them.
+    const listed = new Set(candidates.filter((c) => c.source === 'claude.ai').map((c) => c.name));
+    const more = (await cachedAccountConnectors(env)).filter((c) => !listed.has(c.name)).map((c) => ({ name: c.name, source: 'claude.ai' as const }));
+    candidates.splice(listed.size, 0, ...more);
+    if (extra.includes('--json')) return JSON.stringify(candidates);
     return candidates.length
       ? `Connectors and MCP servers on this computer, for replacesConnectors (claude.ai ones as far as Claude Code has connected them):\n${numberedCandidates(candidates)}`
       : "No connectors or MCP servers found in Claude Code's or Claude Desktop's files; use the names in Claude's + menu.";
@@ -446,7 +456,10 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     const keep = await deps.keepConnectors();
     // Nothing to keep: the same as --all (the variable hides every connector, also ones not known here); the scope
     // stays, so adding names later takes effect at the next hide.
-    if (keep.length) keepExceptions = { keep, known: await knownConnectors(env) };
+    if (keep.length) {
+      await deps.refreshAccountConnectors?.();
+      keepExceptions = { keep, known: await knownConnectors(env) };
+    }
   }
   // A broken profile file stops none of the modes: the plugin copies are then left as they were denied.
   let copies: Array<{ id: string; by: string[]; how: string }> | undefined;
@@ -486,7 +499,8 @@ export function describeReplaced(integrations: Iterable<Integration>): string {
   const lines = ['claude.ai connectors each integration takes over (replacesConnectors):'];
   for (const p of integrations) {
     const r = p.replacesConnectors;
-    lines.push(`  ${p.name}: ${r === undefined ? `not set; "${CLI_NAME} integrations replaces ${p.name} <connector>..." sets it (--none for none)` : r.length ? r.join(', ') : 'none'}`);
+    const how = p.replacesConnectorsDetected ? ` (detected: the same URL; "${CLI_NAME} integrations replaces ${p.name} ..." overrides it)` : '';
+    lines.push(`  ${p.name}: ${r === undefined ? `not set; "${CLI_NAME} integrations replaces ${p.name} <connector>..." sets it (--none for none)` : r.length ? r.join(', ') + how : 'none'}`);
   }
   return lines.join('\n');
 }
