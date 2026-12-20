@@ -13,6 +13,11 @@
  * `/pro-tool-call:connectors` command has Claude switch them (an account-wide switch only the app offers), and it
  * records here, with `--turned-off` and `--turned-on`, which ones it switched off, so `show` and `keep` turn exactly
  * those back on.
+ *
+ * `hide` has a scope: `all` (the variable, as above) or `keepExceptions`, which leaves on the connectors in the profile's
+ * `keepConnectors` and denies the others by name in `deniedMcpServers` instead (terminal Claude Code only: the Code
+ * tab ignores both settings, so there the command skips the kept connectors when it switches). The entries it writes
+ * are recorded, so every later mode change removes exactly those and leaves the user's own.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -22,6 +27,7 @@ import { configDir } from './config.ts';
 import { APP_NAME, CLI_NAME, DISPLAY_NAME } from './meta.ts';
 import type { Integration } from './profiles.ts';
 import { connectorCandidates, numberedCandidates } from './connector-candidates.ts';
+import { UNSAFE_NAME_CHARS } from './text.ts';
 
 export const CONNECTORS_VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 /** The plugin as this repository's marketplace (`.claude-plugin/marketplace.json`) installs it. */
@@ -31,6 +37,12 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export type ConnectorsMode = 'hide' | 'show' | 'keep';
+/** What `hide` switches off: every connector, or all but the profile's `keepConnectors`. */
+export type HideScope = 'all' | 'keepExceptions';
+const SCOPES: readonly HideScope[] = ['all', 'keepExceptions'];
+/** How Claude Code names a claude.ai connector among its MCP servers, and so in `deniedMcpServers`. */
+export const CLAUDE_AI_PREFIX = 'claude.ai ';
+const DENY_KEY = 'deniedMcpServers';
 
 /** What Claude Code reads as "off" for the variable. */
 export const isOff = (value: unknown): boolean =>
@@ -81,8 +93,16 @@ export interface ConnectorsState {
   keptOn: boolean;
   plugins: Array<{ id: string; enabled: boolean }>;
   mode: ConnectorsMode;
+  /** `hide`'s scope; `all` in the other modes. */
+  scope: HideScope;
   /** Account connectors that `/pro-tool-call:connectors hide` switched off, by id. */
   turnedOff: string[];
+  /** Connectors kept on by the last `hide --keep-exceptions`, by name. */
+  kept: string[];
+  /** Connectors it denied in Claude Code's settings, by name (without "claude.ai "). */
+  denied: string[];
+  /** With `keepExceptions`: claude.ai connectors Claude Code knows that are neither kept nor denied (new since). */
+  uncovered: string[];
   recordFile: string;
 }
 
@@ -105,13 +125,22 @@ const MODE_NAMES: readonly ConnectorsMode[] = ['hide', 'show', 'keep'];
 
 interface ConnectorsRecord {
   mode?: ConnectorsMode;
+  scope?: HideScope;
   turnedOff: string[];
+  kept: string[];
+  denied: string[];
 }
+
+/** A connector name as the profile takes it: one line of visible text, at most 100 characters. */
+export const isConnectorName = (name: unknown): name is string =>
+  typeof name === 'string' && name.length > 0 && name.length <= 100 && name.trim() === name && !UNSAFE_NAME_CHARS.test(name);
+const names = (value: unknown): string[] => [...new Set(Array.isArray(value) ? value.filter(isConnectorName) : [])].slice(0, MAX_RECORDED);
 
 async function readRecord(file: string): Promise<ConnectorsRecord> {
   const record = await readJson(file, {}).catch(() => ({}) as Json);
   const mode = MODE_NAMES.find((m) => m === record['mode']);
-  return { ...(mode ? { mode } : {}), turnedOff: recordedNames(record) };
+  const scope = SCOPES.find((s) => s === record['scope']);
+  return { ...(mode ? { mode } : {}), ...(scope ? { scope } : {}), turnedOff: recordedNames(record), kept: names(record['kept']), denied: names(record['denied']) };
 }
 
 /** The mode saved by the last `hide`, `show` or `keep`; unset before the first one. */
@@ -143,8 +172,30 @@ export async function connectorsState(env: NodeJS.ProcessEnv = process.env): Pro
   const record = await readRecord(recordFile);
   // Before the first hide, show or keep: what the settings say (an enabled plugin's hook hides the connectors).
   const mode: ConnectorsMode = record.mode ?? (hidden ? 'hide' : keptOn ? 'keep' : plugins.some((p) => p.enabled) ? 'hide' : 'show');
-  return { settingsFile, hidden, keptOn, plugins, mode, turnedOff: record.turnedOff, recordFile };
+  const scope: HideScope = mode === 'hide' ? (record.scope ?? 'all') : 'all';
+  let uncovered: string[] = [];
+  if (mode === 'hide' && scope === 'keepExceptions') {
+    const covered = new Set([...record.kept, ...record.denied, ...deniedNames(settings)].map((n) => n.toLowerCase()));
+    uncovered = (await knownConnectors(env)).filter((n) => !covered.has(n.toLowerCase()));
+  }
+  return { settingsFile, hidden, keptOn, plugins, mode, scope, turnedOff: record.turnedOff, kept: record.kept, denied: record.denied, uncovered, recordFile };
 }
+
+/** The claude.ai connectors Claude Code has connected on this computer, by name (without "claude.ai "). */
+export async function knownConnectors(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  return (await connectorCandidates(env)).filter((c) => c.source === 'claude.ai').map((c) => c.name);
+}
+
+/** The claude.ai connectors named in the settings' `deniedMcpServers`, by anyone. */
+function deniedNames(settings: Json): string[] {
+  const list = settings[DENY_KEY];
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((e) => (isObject(e) && typeof e['serverName'] === 'string' && e['serverName'].startsWith(CLAUDE_AI_PREFIX) ? [e['serverName'].slice(CLAUDE_AI_PREFIX.length)] : []));
+}
+
+/** An entry this module wrote: `{ "serverName": "claude.ai <name>" }` for a recorded name, nothing else in it. */
+const isOurs = (entry: unknown, ours: ReadonlySet<string>): boolean =>
+  isObject(entry) && Object.keys(entry).length === 1 && typeof entry['serverName'] === 'string' && ours.has(entry['serverName']);
 
 /** Writes through a temporary file next to it, keeping the file's mode. */
 async function writeJson(file: string, value: Json): Promise<void> {
@@ -163,24 +214,64 @@ async function writeJson(file: string, value: Json): Promise<void> {
   }
 }
 
-/** Saves the mode, and the account connectors switched off (`off`) or back on, keeping the others. */
-export async function recordConnectors(mode: ConnectorsMode, off: readonly string[], on: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+/** What `hide --keep-exceptions` kept and denied; empty for every other mode and scope. */
+export interface HideRecord {
+  scope: HideScope;
+  kept: readonly string[];
+  denied: readonly string[];
+}
+
+/**
+ * Saves the mode, the account connectors switched off (`off`) or back on, keeping the others, and what `hide`
+ * kept and denied.
+ */
+export async function recordConnectors(
+  mode: ConnectorsMode,
+  off: readonly string[],
+  on: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  hide: HideRecord = { scope: 'all', kept: [], denied: [] },
+): Promise<boolean> {
   const file = connectorsRecordFile(env);
   const record = await readRecord(file);
   const back = new Set(on.map(connectorId));
-  const names = [...new Set([...record.turnedOff, ...off.map(connectorId)])].filter((n) => !back.has(n));
-  if (names.length > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
-  if (record.mode === mode && JSON.stringify(names) === JSON.stringify(record.turnedOff)) return false;
+  const turnedOff = [...new Set([...record.turnedOff, ...off.map(connectorId)])].filter((n) => !back.has(n));
+  if (turnedOff.length > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
+  const next: Json = {
+    mode,
+    ...(mode === 'hide' ? { scope: hide.scope } : {}),
+    turnedOff,
+    ...(hide.kept.length ? { kept: [...hide.kept] } : {}),
+    ...(hide.denied.length ? { denied: [...hide.denied] } : {}),
+  };
+  const previous: Json = {
+    mode: record.mode,
+    ...(record.mode === 'hide' ? { scope: record.scope ?? 'all' } : {}),
+    turnedOff: record.turnedOff,
+    ...(record.kept.length ? { kept: record.kept } : {}),
+    ...(record.denied.length ? { denied: record.denied } : {}),
+  };
+  if (JSON.stringify(next) === JSON.stringify(previous)) return false;
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeJson(file, { mode, turnedOff: names });
+  await writeJson(file, next);
   return true;
+}
+
+/** For `hide --keep-exceptions`: the connectors to keep on, and those Claude Code knows (to deny the rest). */
+export interface KeepExceptions {
+  keep: readonly string[];
+  known: readonly string[];
 }
 
 /**
  * Sets Claude Code's settings for a mode: the variable (false for `hide`, true for `keep`, removed for `show`), and
  * the Pro-Tool-Call plugin enabled in every mode (on `show`, it stands by).
  */
-export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.ProcessEnv = process.env): Promise<{ state: ConnectorsState; changed: boolean }> {
+export async function setConnectors(
+  mode: ConnectorsMode | boolean,
+  env: NodeJS.ProcessEnv = process.env,
+  keepExceptions?: KeepExceptions,
+): Promise<{ state: ConnectorsState; changed: boolean; denied: string[] }> {
   if (typeof mode === 'boolean') mode = mode ? 'hide' : 'show';
   const dir = claudeConfigDir(env);
   const settingsFile = join(dir, 'settings.json');
@@ -192,9 +283,24 @@ export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.
   const settings = await readJson(settingsFile, {});
   const vars = { ...section(settings, 'env', settingsFile) };
   const enabled = { ...section(settings, 'enabledPlugins', settingsFile) };
+  const list = settings[DENY_KEY];
+  if (list !== undefined && !Array.isArray(list)) throw new Error(`"${DENY_KEY}" in ${settingsFile} is not a list; fix it, then run this again`);
   const before = JSON.stringify(settings);
 
-  if (mode === 'show') delete vars[CONNECTORS_VARIABLE];
+  // Every mode first drops the entries an earlier hide --keep-exceptions wrote, and only those.
+  const ours = new Set((await readRecord(connectorsRecordFile(env))).denied.map((n) => CLAUDE_AI_PREFIX + n));
+  const deny: unknown[] = (list ?? []).filter((entry) => !isOurs(entry, ours));
+  const denied: string[] = [];
+  if (mode === 'hide' && keepExceptions) {
+    delete vars[CONNECTORS_VARIABLE];
+    const skip = new Set([...keepExceptions.keep, ...deniedNames({ [DENY_KEY]: deny })].map((n) => n.toLowerCase()));
+    for (const name of keepExceptions.known) {
+      if (skip.has(name.toLowerCase())) continue;
+      skip.add(name.toLowerCase());
+      deny.push({ serverName: CLAUDE_AI_PREFIX + name });
+      denied.push(name);
+    }
+  } else if (mode === 'show') delete vars[CONNECTORS_VARIABLE];
   else vars[CONNECTORS_VARIABLE] = mode === 'hide' ? 'false' : 'true';
   for (const id of await installedPlugins(dir)) enabled[id] = true;
 
@@ -202,9 +308,12 @@ export async function setConnectors(mode: ConnectorsMode | boolean, env: NodeJS.
   if (Object.keys(vars).length) next['env'] = vars;
   else delete next['env'];
   if (Object.keys(enabled).length) next['enabledPlugins'] = enabled;
+  // An empty list the user kept stays; one only this module filled goes.
+  if (deny.length || (Array.isArray(list) && !list.length)) next[DENY_KEY] = deny;
+  else delete next[DENY_KEY];
   const changed = JSON.stringify(next) !== before;
   if (changed) await writeJson(settingsFile, next);
-  return { state: await connectorsState(env), changed };
+  return { state: await connectorsState(env), changed, denied };
 }
 
 const MODES: Record<ConnectorsMode, string> = {
@@ -214,9 +323,13 @@ const MODES: Record<ConnectorsMode, string> = {
 };
 
 export function describeConnectors(state: ConnectorsState): string {
+  const keeping = state.mode === 'hide' && state.scope === 'keepExceptions' && state.kept.length > 0;
   const lines = [
-    `Mode: ${state.mode} (${MODES[state.mode]})`,
-    `claude.ai connectors in new Claude Code sessions in a terminal: ${state.hidden ? `hidden (${CONNECTORS_VARIABLE}=false)` : state.keptOn ? `shown (${CONNECTORS_VARIABLE}=true)` : 'shown'}`,
+    `Mode: ${state.mode} (${MODES[state.mode]}${keeping ? `, except ${state.kept.join(', ')}` : ''})`,
+    keeping
+      ? `claude.ai connectors in new Claude Code sessions in a terminal: ${state.denied.length} denied by name in ${DENY_KEY}${state.kept.length ? `; kept on: ${state.kept.join(', ')}` : ''}`
+      : `claude.ai connectors in new Claude Code sessions in a terminal: ${state.hidden ? `hidden (${CONNECTORS_VARIABLE}=false)` : state.keptOn ? `shown (${CONNECTORS_VARIABLE}=true)` : 'shown'}`,
+    ...(state.uncovered.length ? [`Not yet denied (new since the last hide): ${state.uncovered.join(', ')}; run hide --keep-exceptions again to cover them.`] : []),
     state.plugins.length
       ? state.plugins.map((p) => `${DISPLAY_NAME} plugin ${p.id}: ${p.enabled ? 'enabled' : 'disabled'}`).join('\n')
       : `${DISPLAY_NAME} plugin: not installed`,
@@ -229,17 +342,20 @@ export function describeConnectors(state: ConnectorsState): string {
   return lines.join('\n');
 }
 
-const USAGE = 'Usage: claude-connectors hide [--turned-off <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json]';
+const USAGE =
+  'Usage: claude-connectors hide [--all | --keep-exceptions] [--turned-off <connector-id>...] [--turned-on <connector-id>...] | show [--turned-on <connector-id>...] | keep [--turned-on <connector-id>...] | status [--json] | list [--json]';
 
 /** Splits `--turned-off a b --turned-on c` (each flag takes the names after it). */
-function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean } {
-  const out = { off: [] as string[], on: [] as string[], json: false };
+function parseNames(args: string[]): { off: string[]; on: string[]; json: boolean; scope?: HideScope } {
+  const out: { off: string[]; on: string[]; json: boolean; scope?: HideScope } = { off: [], on: [], json: false };
   let into: string[] | undefined;
   for (const arg of args) {
     if (arg === '--turned-off') into = out.off;
     else if (arg === '--turned-on') into = out.on;
-    else if (arg === '--json') {
-      out.json = true;
+    else if (arg === '--json' || arg === '--all' || arg === '--keep-exceptions') {
+      if (arg === '--json') out.json = true;
+      else if (out.scope) throw new Error(USAGE);
+      else out.scope = arg === '--all' ? 'all' : 'keepExceptions';
       into = undefined;
     } else if (into) into.push(arg);
     else throw new Error(USAGE);
@@ -247,7 +363,12 @@ function parseNames(args: string[]): { off: string[]; on: string[]; json: boolea
   return out;
 }
 
-export async function claudeConnectorsCommand(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
+/** Where the command reads the profile's `keepConnectors`: only `hide --keep-exceptions` and `status` need it. */
+export interface ConnectorsDeps {
+  keepConnectors?: () => Promise<string[]>;
+}
+
+export async function claudeConnectorsCommand(args: string[], env: NodeJS.ProcessEnv = process.env, deps: ConnectorsDeps = {}): Promise<string> {
   const [action = 'status', ...extra] = args;
   if (action === 'list') {
     if (extra.some((a) => a !== '--json')) throw new Error(USAGE);
@@ -258,17 +379,45 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
       : "No connectors or MCP servers found in Claude Code's or Claude Desktop's files; use the names in Claude's + menu.";
   }
   if (!['hide', 'show', 'keep', 'status'].includes(action)) throw new Error(USAGE);
-  const { off, on, json } = parseNames(extra);
+  const { off, on, json, scope: given } = parseNames(extra);
   if (action === 'status') {
-    if (off.length || on.length) throw new Error(USAGE);
+    if (off.length || on.length || given) throw new Error(USAGE);
     const state = await connectorsState(env);
-    return json ? JSON.stringify({ mode: state.mode, turnedOff: state.turnedOff, plugins: state.plugins, settingsFile: state.settingsFile }) : describeConnectors(state);
+    // The profile's list as it is now, for the Code tab's switches; a broken profile file reports none.
+    const keepConnectors = await (deps.keepConnectors?.() ?? Promise.resolve([])).catch(() => [] as string[]);
+    return json
+      ? JSON.stringify({
+          mode: state.mode,
+          scope: state.scope,
+          keepConnectors,
+          turnedOff: state.turnedOff,
+          kept: state.kept,
+          denied: state.denied,
+          uncovered: state.uncovered,
+          plugins: state.plugins,
+          settingsFile: state.settingsFile,
+        })
+      : [describeConnectors(state), ...(state.scope === 'keepExceptions' && keepConnectors.join('\n') !== state.kept.join('\n') ? [`The profile's keepConnectors (${keepConnectors.join(', ') || 'none'}) changed since the last hide; run hide --keep-exceptions again.`] : [])].join('\n');
   }
-  if (json || (action === 'hide' && on.length) || (action !== 'hide' && off.length)) throw new Error(USAGE);
-  const recorded = await recordConnectors(action as ConnectorsMode, off, on, env);
-  const { state, changed } = await setConnectors(action as ConnectorsMode, env);
+  if (json || (action !== 'hide' && (off.length || given))) throw new Error(USAGE);
+  const mode = action as ConnectorsMode;
+  // hide without a scope keeps the one saved by the last hide; the first one hides every connector.
+  const previous = await readRecord(connectorsRecordFile(env));
+  const scope: HideScope = mode !== 'hide' ? 'all' : (given ?? (previous.mode === 'hide' ? previous.scope : undefined) ?? 'all');
+  let keepExceptions: KeepExceptions | undefined;
+  if (scope === 'keepExceptions') {
+    if (!deps.keepConnectors) throw new Error('hide --keep-exceptions needs the profile file, for its keepConnectors');
+    const keep = await deps.keepConnectors();
+    // Nothing to keep: the same as --all (the variable hides every connector, also ones not known here); the scope
+    // stays, so adding names later takes effect at the next hide.
+    if (keep.length) keepExceptions = { keep, known: await knownConnectors(env) };
+  }
+  const { changed, denied } = await setConnectors(mode, env, keepExceptions);
+  const recorded = await recordConnectors(mode, off, on, env, { scope, kept: keepExceptions ? [...keepExceptions.keep] : [], denied });
+  const state = await connectorsState(env);
   return [
     describeConnectors(state),
+    ...(keepExceptions && !keepExceptions.known.length ? ["Claude Code hasn't connected any claude.ai connector on this computer yet, so there was nothing to deny; run this again after a terminal session has loaded them."] : []),
     changed || recorded
       ? `Running ${APP_NAME} servers switch within a few seconds (versions before 0.13 at their next start); Claude Code's setting applies to sessions started from now on.`
       : 'Nothing to change.',

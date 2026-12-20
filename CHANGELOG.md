@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `claude-connectors hide --keep-exceptions` (and `/pro-tool-call:connectors hide --keep-exceptions`) leaves on the claude.ai connectors listed in the profile's new top-level `keepConnectors`, for connectors Pro-Tool-Call can't relay, such as Claude Docs and Claude Data. In a terminal it denies the other connectors by name in Claude Code's `deniedMcpServers` instead of setting `ENABLE_CLAUDEAI_MCP_SERVERS`, records the entries it writes and removes exactly those on the next mode change; in the Code tab the command skips the kept connectors when switching. `hide --all` hides every connector, as before; a `hide` without either keeps the last scope. `status` and the plugin's start-up message name the kept connectors and any connected since the last `hide`. See `docs/design/keep-connectors-and-plugin-gating.md`.
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

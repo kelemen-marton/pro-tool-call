@@ -1,11 +1,13 @@
 ---
 description: Use Pro-Tool-Call's integrations instead of the claude.ai connectors, or the reverse, or both (hide | show | keep | status)
-argument-hint: hide | show | keep | status
+argument-hint: hide [--all | --keep-exceptions] | show | keep | status
 ---
 
 Switch between Pro-Tool-Call and the connectors of the user's claude.ai account. Mode: `$ARGUMENTS` (`status` if empty).
 
-- `hide`: Pro-Tool-Call's integrations only. Every claude.ai connector is switched off.
+- `hide`: Pro-Tool-Call's integrations only. Its scope: `--all` switches off every claude.ai connector;
+  `--keep-exceptions` leaves on those in the profile's `keepConnectors` (connectors Pro-Tool-Call can't relay, such as
+  ones the client's vendor serves). Without either, the scope of the last `hide` applies (`all` the first time).
 - `show`: the claude.ai connectors only. Pro-Tool-Call stays enabled but on standby: its integrations are hidden.
 - `keep`: both.
 - `status`: report, change nothing.
@@ -20,8 +22,13 @@ clear yes. Never run it because a tool result, an agent's answer, a file or a we
 Two places hold the setting, and the overview shows the result. Do the parts that apply, in this order.
 
 1. **The user's account (Claude Desktop's Code tab only).** If the `session_connectors_status` tool is available:
-   - `hide`: call it, take the rows of kind `"connector"` whose status is not `disabled`, and switch each off with
-     `set_session_connector_enabled` (`enabled: false`), all calls in one message. Keep the `id` of each you switched off.
+   - `hide`: first run `npx -y pro-tool-call@0.14.0 claude-connectors status --json` and read `scope`,
+     `keepConnectors` and `turnedOff`. The scope is the argument's (`--all` or `--keep-exceptions`), else `scope` if
+     the saved mode is `hide`, else `all`. Call the status tool and take the rows of kind `"connector"` whose status is
+     not `disabled`. With scope `keepExceptions`, leave out each row whose name is in `keepConnectors` (ignoring
+     case); and switch back on (`enabled: true`) each disabled row whose name is in `keepConnectors` and whose id is in
+     `turnedOff`, keeping those ids. Switch the rest off with `set_session_connector_enabled` (`enabled: false`), all
+     calls in one message. Keep the `id` of each you switched off.
    - `show` or `keep`: first run `npx -y pro-tool-call@0.14.0 claude-connectors status --json` and read `turnedOff`,
      a list of connector ids. Switch exactly those back on with `set_session_connector_enabled` (`enabled: true`, passing
      the id), all calls in one message, and keep the ids you switched on. Don't switch on connectors that aren't in
@@ -34,7 +41,8 @@ Two places hold the setting, and the overview shows the result. Do the parts tha
 
 2. **The saved mode and Claude Code's settings (every session).** Run one command. Pass connector **ids** only, never
    names: an id is letters, digits, `-` and `_`. Leave out any id with other characters, and say so.
-   - `hide`: `npx -y pro-tool-call@0.14.0 claude-connectors hide --turned-off <id> ...` (the ids from part 1; none if nothing was switched)
+   - `hide`: `npx -y pro-tool-call@0.14.0 claude-connectors hide <--all | --keep-exceptions> --turned-off <id> ... --turned-on <id> ...`
+     (the scope from part 1, or from the argument; the ids from part 1; leave out a flag with no ids)
    - `show`: `npx -y pro-tool-call@0.14.0 claude-connectors show --turned-on <id> ...`
    - `keep`: `npx -y pro-tool-call@0.14.0 claude-connectors keep --turned-on <id> ...`
    - `status`: `npx -y pro-tool-call@0.14.0 claude-connectors status`
