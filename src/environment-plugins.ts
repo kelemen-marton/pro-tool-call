@@ -8,9 +8,9 @@
  * by name or full id, comma-separated, with `!` to leave one out; Pro-Tool-Call's own plugin always stays enabled.
  * `plugin/hooks/plugins.mjs` repeats the matching for the start-up check; the tests keep the two in step.
  */
-import { copyFile, mkdir, open, readdir, rename, stat } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { claudeConfigDir } from './claude-connectors.ts';
 import { isObject, readObject } from './connector-candidates.ts';
 import { APP_NAME } from './meta.ts';
@@ -70,16 +70,44 @@ export function choosePlugins(selector: string, plugins: readonly InstalledPlugi
 export const settingsLocalFile = (folder: string): string => join(folder, '.claude', 'settings.local.json');
 
 /** The folder's `settings.local.json`, `{}` when there is none; refused when it isn't a JSON object. */
+/**
+ * The folder's `.claude` and the settings file must be what they look like: a project can commit symbolic links there
+ * to make a write land somewhere else (a shell profile, the user's own settings), so links are refused.
+ */
+async function checkPlace(folder: string, file: string): Promise<{ exists: boolean; mode: number }> {
+  const dir = join(folder, '.claude');
+  const dirInfo = await lstat(dir).catch(() => undefined);
+  if (dirInfo) {
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) throw new Error(`${dir} is a link or not a folder; Pro-Tool-Call doesn't write through links`);
+    const [real, inside] = await Promise.all([realpath(dir), realpath(folder)]);
+    if (dirname(real) !== inside) throw new Error(`${dir} is not inside ${folder}`);
+  }
+  const info = await lstat(file).catch(() => undefined);
+  if (!info) return { exists: false, mode: 0o600 };
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error(`${file} is a link or not a regular file; Pro-Tool-Call doesn't write through links`);
+  return { exists: true, mode: info.mode & 0o777 };
+}
+
 async function readSettings(file: string): Promise<{ settings: Record<string, unknown>; exists: boolean }> {
-  const exists = await stat(file).then(
-    (s) => s.isFile(),
-    () => false,
-  );
+  const { exists } = await checkPlace(dirname(dirname(file)), file);
   if (!exists) return { settings: {}, exists };
   const settings = await readObject(file);
   if (!settings) throw new Error(`${file} is not a JSON object; fix it, then run this again`);
   if (settings['enabledPlugins'] !== undefined && !isObject(settings['enabledPlugins'])) throw new Error(`"enabledPlugins" in ${file} is not an object; fix it, then run this again`);
   return { settings, exists };
+}
+
+/** Writes a new file next to `file` and renames it into place, with the given permissions. */
+async function writeNew(file: string, content: string | Buffer, mode: number): Promise<void> {
+  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+  const handle = await open(temp, 'wx', mode);
+  try {
+    await handle.writeFile(content);
+    await handle.chmod(mode);
+  } finally {
+    await handle.close();
+  }
+  await rename(temp, file);
 }
 
 /** The plugins whose entry in the folder's `settings.local.json` differs from the choice, as `id: now -> wanted`. */
@@ -103,7 +131,6 @@ export interface ApplyDeps {
  */
 export async function applyPlugins(folder: string, choice: PluginChoice, deps: ApplyDeps): Promise<boolean> {
   const file = settingsLocalFile(folder);
-  const { settings, exists } = await readSettings(file);
   const changes = await pluginDrift(folder, choice);
   if (!changes.length) {
     deps.show(`${file} already enables the environment's plugins.`);
@@ -114,17 +141,14 @@ export async function applyPlugins(folder: string, choice: PluginChoice, deps: A
     deps.show('Nothing was written.');
     return false;
   }
-  const next = { ...settings, enabledPlugins: { ...(settings['enabledPlugins'] as Record<string, unknown> | undefined), ...choice.enabled } };
   await mkdir(join(folder, '.claude'), { recursive: true });
-  if (exists) await copyFile(file, `${file}.bak`);
-  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  const handle = await open(temp, 'wx', 0o644);
-  try {
-    await handle.writeFile(`${JSON.stringify(next, null, 2)}\n`);
-  } finally {
-    await handle.close();
-  }
-  await rename(temp, file);
-  deps.show(`Wrote ${file}${exists ? ` (the previous file is ${file}.bak)` : ''}. Run /reload-plugins in open sessions in this folder; new ones load the change.`);
+  // Read again: Claude Code may have written the file (a permission rule, say) while the question waited.
+  const place = await checkPlace(folder, file);
+  const now = place.exists ? (await readSettings(file)).settings : {};
+  const next = { ...now, enabledPlugins: { ...(now['enabledPlugins'] as Record<string, unknown> | undefined), ...choice.enabled } };
+  // Both through a new file renamed into place: a rename replaces a link left there, never what it points to.
+  if (place.exists) await writeNew(`${file}.bak`, await readFile(file), place.mode);
+  await writeNew(file, `${JSON.stringify(next, null, 2)}\n`, place.mode);
+  deps.show(`Wrote ${file}${place.exists ? ` (the previous file is ${file}.bak)` : ''}. Run /reload-plugins in open sessions in this folder; new ones load the change.`);
   return true;
 }

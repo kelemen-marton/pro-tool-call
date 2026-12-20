@@ -13,6 +13,17 @@ All notable changes to this project are documented here. The format follows
 - An integration without `replacesConnectors` takes over the claude.ai connectors served at its own URL, detected; a set list (`[]` included) wins. Every connector of the account, with its URL, comes from `claude mcp list`, cached in `account-connectors.json` and listed again when a day old or when Claude Code has connected a connector it lacks, in the background when the server starts; running servers reload on a new list (`claude-connectors list --refresh` forces it), so `--keep-exceptions` also denies connectors Claude Code hasn't connected yet.
 - An environment's new `plugins` (names or `<name>@<marketplace>`, `!` to leave one out, after those of the environment it extends) chooses the Claude Code plugins a project folder enables. `ptc environments apply [<folder>] [--env <env>] [--yes]` writes them into the folder's `.claude/settings.local.json` (`enabledPlugins`; registry plugins and those synced from the account, as `<name>@synced`), shown and confirmed, with a `.bak`. `environments which` and the plugin's start-up message say when the folder's plugins differ.
 
+### Changed
+
+- The descriptions of `ask_agent`, `get_agent_task` and `list_agent_tasks` say where each stops: only `ask_agent` sends a message (never call it just to wait); `get_agent_task` reads or waits for one task by its id; `list_agent_tasks` lists conversations with ids and states, never answers.
+
+### Fixed
+
+- `environments apply` refuses a `.claude` folder or settings file that is a symbolic link, and writes the `.bak` through a new file, so a project can't redirect the write to a file elsewhere (such as a shell profile). It reads the settings again after you confirm, keeping what Claude Code wrote meanwhile, and keeps the file's permissions.
+- `hide --keep-exceptions` checks before changing the settings that every deny entry it writes can be recorded, so each can be taken back later.
+- The account's connectors are listed by one process at a time (a lock in the config folder), an empty listing is recorded too, servers reload only when the connectors themselves change, and the background listing no longer keeps a finished server running. It runs only where Claude Code is set up, never from a server that `claude mcp list` started, and finds `claude` in PATH's absolute folders only (`claude.cmd` on Windows).
+- The SessionStart hook skips settings files that aren't regular files or are larger than 64 MiB.
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

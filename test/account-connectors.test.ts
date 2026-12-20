@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { accountConnectorsListedAt, cachedAccountConnectors, ensureAccountConnectors, parseMcpList, refreshAccountConnectors, withDetectedConnectors } from '../src/account-connectors.ts';
+import { accountConnectorsFile, accountConnectorsFingerprint, accountConnectorsListedAt, cachedAccountConnectors, ensureAccountConnectors, findClaude, parseMcpList, refreshAccountConnectors, withDetectedConnectors } from '../src/account-connectors.ts';
 import { claudeConnectorsCommand, describeReplaced, knownConnectors } from '../src/claude-connectors.ts';
 import { parseProfiles } from '../src/profiles.ts';
 
@@ -100,5 +100,59 @@ describe('account connectors', () => {
     await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, { keepConnectors: async () => ['Gmail'], refreshAccountConnectors: refresh });
     const settings = JSON.parse(await readFile(join(dir, 'claude', 'settings.json'), 'utf8'));
     assert.deepEqual(settings.deniedMcpServers, [{ serverName: 'claude.ai Grafana Cloud' }, { serverName: 'claude.ai Box' }]);
+  });
+});
+
+describe('account connectors: refreshing', () => {
+  it('lists once when several processes start together, and a stale lock is taken over', async () => {
+    let runs = 0;
+    const run = async () => (runs++, await new Promise((r) => setTimeout(r, 50)), LIST);
+    await Promise.all([1, 2, 3].map(() => ensureAccountConnectors(env, { run })));
+    assert.equal(runs, 1);
+    const lock = `${accountConnectorsFile(env)}.lock`;
+    await writeFile(lock, '1');
+    await ensureAccountConnectors(env, { run, force: true });
+    assert.equal(runs, 1, 'a recent lock means another process is listing');
+    const old = new Date(Date.now() - 10 * 60 * 1000);
+    await utimes(lock, old, old);
+    await ensureAccountConnectors(env, { run, force: true });
+    assert.equal(runs, 2);
+  });
+
+  it('records an empty listing, keeping the last list, so the next start does not list again', async () => {
+    let runs = 0;
+    let output = LIST;
+    const run = async () => (runs++, output);
+    await ensureAccountConnectors(env, { run, maxAgeMs: 0 });
+    output = 'No MCP servers configured.';
+    await ensureAccountConnectors(env, { run, maxAgeMs: 0 });
+    await ensureAccountConnectors(env, { run });
+    assert.equal(runs, 2);
+    assert.equal((await cachedAccountConnectors(env)).length, 3);
+  });
+
+  it('fingerprints the connectors, not when they were listed', async () => {
+    await refreshAccountConnectors(env, async () => LIST);
+    const before = await accountConnectorsFingerprint(env);
+    await new Promise((r) => setTimeout(r, 5));
+    await refreshAccountConnectors(env, async () => LIST.split('\n').reverse().join('\n'));
+    assert.equal(await accountConnectorsFingerprint(env), before);
+    await refreshAccountConnectors(env, async () => `${LIST}\nclaude.ai Linear: https://mcp.linear.app/mcp - ✓ Connected`);
+    assert.notEqual(await accountConnectorsFingerprint(env), before);
+  });
+
+  it('finds claude only in absolute PATH folders', async () => {
+    const bin = join(dir, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'claude'), '');
+    // Each platform's rules on its own paths: a Windows path holds a colon, which separates PATH entries elsewhere.
+    if (process.platform === 'win32') {
+      await writeFile(join(bin, 'claude.cmd'), '');
+      assert.match((await findClaude({ PATH: `.;relative;;${bin}`, PATHEXT: '.EXE;.CMD' }, 'win32')) ?? '', /claude\.cmd$/);
+      assert.equal(await findClaude({ PATH: '.;relative', PATHEXT: '.EXE;.CMD' }, 'win32'), undefined);
+    } else {
+      assert.equal(await findClaude({ PATH: `:.:relative:${bin}` }, 'linux'), join(bin, 'claude'));
+      assert.equal(await findClaude({ PATH: ':.:relative' }, 'linux'), undefined);
+    }
   });
 });
