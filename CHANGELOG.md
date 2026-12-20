@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-20
+
+### Fixed
+
+- `${workspaceFolder}` is filled again for local servers that don't set `relay.roots`, from the client's roots. Since 0.13.0 it was always left out ("the client gave no workspace folder") and the client was never asked, so servers such as `@modelcontextprotocol/server-filesystem ${workspaceFolder}` failed to start.
+- A local server's start asks the client for its workspace folder only when its command line uses `${workspaceFolder}`, saving the others a round trip of up to 10 seconds.
+
 ## [0.15.0] - 2026-12-20
 
 ### Added
