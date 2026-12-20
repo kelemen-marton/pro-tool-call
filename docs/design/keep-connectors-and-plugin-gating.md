@@ -1,6 +1,6 @@
 # Design note: keeping some connectors, blocking relayed plugin servers, gating plugins per environment
 
-Status: section 1 implemented in the next release; sections 2 and 3 proposed.
+Status: sections 1 and 2 implemented in the next release; section 3 proposed.
 
 ## Problem
 
@@ -82,12 +82,13 @@ URLs.
 - set: used instead of the detected list (`[]` for none, to keep the plugin's copy);
 - unset: the detected list.
 
-`overview` shows detected and set values; `integrations` flags a detected match that isn't set, so the user confirms it.
+`claude-connectors hide`, `keep` and `status` list the copies, each with the integration and whether it was detected or set.
 
-**Applying.** `deniedMcpServers` in the user's `settings.json` gets `plugin:<plugin>:<server>` entries for the
-replaced copies, by name, never by URL, since a URL entry would also block a connector the user keeps. Written and
-removed with the connector entries, under the same record. Replacement is global, like `replacesConnectors`: whether
-the relayed server loads is the environment's choice; the plugin's copy stays blocked either way.
+**Applying.** In `hide` and `keep`, `deniedMcpServers` in the user's `settings.json` gets `plugin:<plugin>:<server>`
+entries for the replaced copies, by name, never by URL, since a URL entry would also block a connector the user keeps.
+Written and removed with the connector entries, under the same record; `show`, where Pro-Tool-Call stands by, removes
+them. Replacement is global, like `replacesConnectors`: whether the relayed server loads is the environment's choice;
+the plugin's copy stays blocked either way.
 
 ## 3. Gating plugins per environment
 

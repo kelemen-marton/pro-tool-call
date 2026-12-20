@@ -148,6 +148,14 @@ one's scope). With an empty or missing `keepConnectors`, `--keep-exceptions` hid
 - **In the Code tab**, which ignores both settings for connectors, the command leaves the kept connectors on when it
   switches, and switches back on any of them an earlier `hide` switched off.
 
+**Plugins that bring a server Pro-Tool-Call relays.** A plugin often bundles an MCP server with skills, commands or
+hooks written for it. When one of your integrations relays the same server, `hide` and `keep` deny the plugin's own
+copy in `deniedMcpServers` (`{ "serverName": "plugin:grafana-cloud-mcp:grafana-cloud" }`), so the server loads once,
+through Pro-Tool-Call, and the plugin's other parts stay; `show` lets the copy back in. This works in a terminal and in
+the Code tab. Pro-Tool-Call finds the copies in the plugins' manifests, by the same URL (scheme, host and path) or the
+same local package; an integration's `replacesPluginServers` (`["<plugin>:<server>", ...]`, `[]` for none) replaces what
+it finds. `claude-connectors status` lists the copies it denied.
+
 ```bash
 npx -y pro-tool-call claude-connectors hide     # Pro-Tool-Call's integrations, not the connectors
 npx -y pro-tool-call claude-connectors hide --keep-exceptions   # ... except the profile's keepConnectors
@@ -438,6 +446,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `defaultSite`, `userSites`, `fanOut` | Plain mode: the site that takes calls naming none; `false` refuses sites the user adds; `false` or `{ include?, exclude? }` for calls to several sites. See [Named sites](#named-sites-several-instances-of-one-server). |
 | `instructions` | Your own note (up to 500 characters), added to the server instructions. |
 | `replacesConnectors` | The connectors the integration takes over (see [Registering with a client](#registering-with-a-client)). |
+| `replacesPluginServers` | The plugin servers it replaces, as `<plugin>:<server>`; unset, those with the same URL or local package are found in the plugins' manifests; `[]` for none (see [Registering with a client](#registering-with-a-client)). |
 | `instances` | Local servers: named instances for environments. See [Local servers](#local-servers). |
 
 Top-level keys: `default` (the default A2A agent; without it, `rovo`), `integrations`, `environments`, `claudeEnvironments`, `keepConnectors` (the claude.ai connectors `claude-connectors hide --keep-exceptions` leaves on; see [Registering with a client](#registering-with-a-client)), `terminalClients` and `logPayloads`.
