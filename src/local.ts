@@ -192,6 +192,12 @@ export function workspaceFolderFrom(roots: readonly string[] | undefined, home: 
   return undefined;
 }
 
+/** Whether the command line uses `${workspaceFolder}` (with or without a fallback), so the client must be asked. */
+export function usesWorkspaceFolder(run: Pick<LocalRun, 'args' | 'env' | 'cwd'>): boolean {
+  const texts = [...run.args, ...Object.values(run.env), ...(run.cwd === undefined ? [] : [run.cwd])];
+  return texts.some((text) => [...text.matchAll(PLACEHOLDER)].some(([, body]) => body !== undefined && PLACEHOLDER_BODY.exec(body)?.[1] === WORKSPACE_FOLDER));
+}
+
 /**
  * Fills one value's placeholders, or says which one is unset. `$${` gives `${`; an environment variable that is
  * set but empty counts as unset, as in a shell's `${NAME:-fallback}`.

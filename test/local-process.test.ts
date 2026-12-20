@@ -216,6 +216,25 @@ describe('local servers: a real process', () => {
     await c.close();
   });
 
+  it('asks for the workspace folder only when the command line uses it', async () => {
+    let asked = 0;
+    const c = new PlainMcpClient({ url: 'stdio:fixture', version: '1.0' }, undefined, undefined, {
+      label: 'fixture',
+      requestTimeoutMs: 20_000,
+      transport: () =>
+        new LocalProcessTransport(run({ args: [FIXTURE, '/data'] }), {
+          label: 'fixture',
+          maxMessageBytes: 1024 * 1024,
+          workspaceFolder: async () => (asked++, process.cwd()),
+          logLine: (l) => logged.push(l),
+        }),
+    });
+    clients.push(c);
+    assert.deepEqual((await whoami(c)).args, ['/data']);
+    assert.equal(asked, 0);
+    await c.close();
+  });
+
   it('lists and calls its tools, with its parameters, folder and only its own environment', async () => {
     const c = client(run({ args: [FIXTURE, '--root', '/data'], env: { LOG_LEVEL: 'warn' }, secretEnv: { TOKEN: 'PTC_SECRET_FIXTURE' }, cwd: process.cwd() }));
     const names = (await c.listTools()).map((t) => t.name).sort();

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { activate, checkEnvironments, describeLocalServers } from '../src/activation.ts';
-import { childEnvironment, describeRun, expandHome, fillPlaceholders, fillRun, localRun, placeholderProblem, workspaceFolderFrom, localServersRefused, shownArgs, type LocalRun, type OwnershipDeps } from '../src/local.ts';
+import { childEnvironment, describeRun, expandHome, fillPlaceholders, fillRun, localRun, placeholderProblem, workspaceFolderFrom, usesWorkspaceFolder, localServersRefused, shownArgs, type LocalRun, type OwnershipDeps } from '../src/local.ts';
 import { checkLocalServers, parseProfiles, userSitesRefused, type Profiles } from '../src/profiles.ts';
 
 const fs = { mcpMode: 'plain', mcpTools: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] } };
@@ -414,6 +414,13 @@ describe('local servers: placeholders', () => {
     ]);
     assert.equal(fillRun({ ...base, cwd: '${workspaceFolder}' }, {}, '/w').run.cwd, '/w');
     assert.throws(() => fillRun({ ...base, cwd: '${REL}' }, { REL: 'relative' }, undefined), /not an absolute path/);
+  });
+
+  it('knows whether a command line uses the workspace folder', () => {
+    assert.equal(usesWorkspaceFolder({ args: ['/a', '${HOME}', '$${workspaceFolder}'], env: { X: '${workspaceFolderX}' } }), false);
+    assert.equal(usesWorkspaceFolder({ args: ['--root=${workspaceFolder}'], env: {} }), true);
+    assert.equal(usesWorkspaceFolder({ args: [], env: { ROOT: '${workspaceFolder:-/tmp}' } }), true);
+    assert.equal(usesWorkspaceFolder({ args: [], env: {}, cwd: '${workspaceFolder}' }), true);
   });
 
   it('takes the workspace folder from the first file root that is neither the disk nor the home folder', () => {
