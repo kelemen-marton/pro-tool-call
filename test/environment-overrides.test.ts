@@ -18,7 +18,7 @@ import { environmentsCommand, sessionOf } from '../src/environments.ts';
 import type { OwnershipDeps } from '../src/local.ts';
 import { setClaudeEnvironment } from '../src/profile-edit.ts';
 import { parseProfiles } from '../src/profiles.ts';
-import { environmentFields, recordRun, runningServers, type RunRecord } from '../src/runtime.ts';
+import { environmentFields, recordRun, renameRetrying, runningServers, type RunRecord } from '../src/runtime.ts';
 import { clearOverride, OVERRIDE_MAX_AGE_MS, overrideFile, pruneOverrides, readOverride, writeOverride } from '../src/session-override.ts';
 
 const hook = (await import(new URL('../plugin/hooks/environment.mjs', import.meta.url).href)) as {
@@ -522,5 +522,27 @@ describe('environment overrides: the running server', () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe('renameRetrying', () => {
+  it("tries again on Windows' transient errors only, and gives up after the last attempt", async () => {
+    const failing = (codes: string[]) => {
+      let calls = 0;
+      const move = async () => {
+        const code = codes[calls++];
+        if (code) throw Object.assign(new Error(code), { code });
+      };
+      return { move: move as unknown as typeof import('node:fs/promises').rename, calls: () => calls };
+    };
+    const busy = failing(['EPERM', 'EBUSY', 'EACCES']);
+    await renameRetrying('a', 'b', 10, busy.move);
+    assert.equal(busy.calls(), 4);
+    const missing = failing(['ENOENT']);
+    await assert.rejects(renameRetrying('a', 'b', 10, missing.move), /ENOENT/);
+    assert.equal(missing.calls(), 1);
+    const stuck = failing(['EPERM', 'EPERM', 'EPERM']);
+    await assert.rejects(renameRetrying('a', 'b', 3, stuck.move), /EPERM/);
+    assert.equal(stuck.calls(), 3);
   });
 });
