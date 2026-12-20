@@ -645,8 +645,8 @@ export function createServer(
       description:
         `Send a message to an A2A agent and wait for its answer: a question, a request to act, or a reply to a task waiting for input.\n` +
         `Agents:\n${agentList}\n${targetHelp}` +
-        'Instead: get_agent_task checks a task without sending anything; list_agent_tasks finds an earlier conversation; ' +
-        'get_agent_skills shows what an agent can do.\n' +
+        'Instead: get_agent_task checks or waits for a task already sent, without sending anything; list_agent_tasks finds an earlier conversation; ' +
+        'get_agent_skills shows what an agent can do. ask_agent is the only tool that sends a message: it always sends one, so never call it just to wait.\n' +
         'Parameters:\n' +
         `- message (required, text up to ${MAX_MESSAGE_CHARS} characters): written as to a person, e.g. "Summarise the open bugs in project KAN".\n` +
         '- agent (default: the one marked above): a name from the list above.\n' +
@@ -840,7 +840,7 @@ export function createServer(
       description:
         "List the conversations (A2A contexts) this client started, newest first, with agent, site and the last task's state, to get back to one.\n" +
         'Next: pass its contextId (and taskId, for a task waiting for input) to ask_agent, or its taskId to get_agent_task. ' +
-        'Instead: list_agents for the agents themselves.\n' +
+        "Instead: get_agent_task for one task's answer, when you have its taskId (this list shows ids and states, never answers); list_agents for the agents themselves.\n" +
         'Parameters, all optional and combinable:\n' +
         "- agent (a name from list_agents, e.g. rovo): only that agent's conversations.\n" +
         "- site (a bare hostname, e.g. abc.atlassian.net): only that site's conversations; a value that isn't a hostname is an error.\n" +
@@ -1002,8 +1002,9 @@ export function createServer(
     {
       title: 'Get agent task',
       description:
-        'Fetch the current state and answer of an agent task by its taskId, such as one ask_agent returned while still running.\n' +
-        'Instead: ask_agent to answer a task waiting for input; cancel_agent_task to stop one.\n' +
+        'Fetch the current state and answer of one agent task by its taskId, such as one ask_agent returned while still running; with wait, wait for it to finish.\n' +
+        'It never sends a message. Instead: ask_agent to answer a task waiting for input or to ask something new; list_agent_tasks to find a taskId you ' +
+        "don't have, or to see several conversations at once; cancel_agent_task to stop a task.\n" +
         'Parameters:\n' +
         '- taskId (required): the opaque id from ask_agent or list_agent_tasks; not a Jira key such as KAN-12.\n' +
         "- agent (default: the default agent): the agent running the task; another agent doesn't know its id.\n" +
