@@ -42,7 +42,8 @@ import { DRAIN_LIMIT_MS, LiveServer, RELOAD_SPREAD_MS, watchProfileFile, type Se
 import { ConnectionPool } from './pool.ts';
 import { activate, checkEnvironments, chooseEnvironment, claudeEnvironmentProblems, describeActivation, describeEnvironments, describeLocalServers, type Activation, type ChoiceInputs } from './activation.ts';
 import { ACCOUNT_VAR, claudeAppDir, claudeEnvironmentOf, presetsFile, savedEnvironments, sessionGone } from './claude-app.ts';
-import { accountConnectorsFile, ensureAccountConnectors, runClaudeMcpList } from './account-connectors.ts';
+import { claudeJsonFile } from './connector-candidates.ts';
+import { accountConnectorsFile, accountConnectorsFingerprint, ensureAccountConnectors, NO_REFRESH_VAR, runClaudeMcpList } from './account-connectors.ts';
 import { describeClaudeEnvironments, environmentsCommand, sessionOf } from './environments.ts';
 import { overrideFile, pruneOverrides, readOverride, sessionsDir } from './session-override.ts';
 import { INTEGRATION_NAME, findSite, loadProfiles, newUserSite, readProfileFile, type Integration, type Profiles } from './profiles.ts';
@@ -378,7 +379,7 @@ async function main(argv: string[]): Promise<void> {
           .update((await readProfileFile(file))?.text ?? '')
           .update('\0')
           // Detected replacesConnectors come from the account's connectors: a new list is a new reading.
-          .update(await readFile(accountConnectorsFile(), 'utf8').catch(() => ''))
+          .update(await accountConnectorsFingerprint())
           .update('\0')
           .update(JSON.stringify(given ?? (await inputs())))
           .digest('hex');
@@ -468,7 +469,8 @@ async function main(argv: string[]): Promise<void> {
       await server.connect(new StdioServerTransport());
       // The account's connectors and their URLs, for detecting replacesConnectors and for hide --keep-exceptions:
       // listed again in the background once a day, never holding up the start or the exit.
-      void ensureAccountConnectors(process.env, { run: () => runClaudeMcpList(process.env, true) }).catch(() => undefined);
+      // Only where Claude Code is set up for this user: its .claude.json exists (not for a Claude Desktop-only user).
+      if (!process.env[NO_REFRESH_VAR] && existsSync(claudeJsonFile())) void ensureAccountConnectors(process.env, { run: () => runClaudeMcpList(process.env, true) }).catch(() => undefined);
       // The SDK's transport doesn't notice the client going away: closing the server ends the agents'
       // connections and stops the local servers, after which nothing keeps the process running.
       process.stdin.once('end', () => {

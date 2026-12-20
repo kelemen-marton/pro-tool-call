@@ -9,10 +9,10 @@
  * - an integration whose `replacesConnectors` is unset takes over the connectors at its own URL (detected).
  */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 import { configDir } from './config.ts';
 import { connectorCandidates } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
@@ -49,16 +49,97 @@ export const ACCOUNT_CONNECTORS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * trusted, neither do user-level local servers (Claude Code reports them as not checked), so it takes seconds.
  * In the background, it doesn't keep the process running.
  */
-export const runClaudeMcpList = (env: NodeJS.ProcessEnv = process.env, background = false): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const child = execFile('claude', ['mcp', 'list'], { cwd: tmpdir(), env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) =>
-      err ? reject(err) : resolve(stdout),
-    );
+export const runClaudeMcpList = async (env: NodeJS.ProcessEnv = process.env, background = false): Promise<string> => {
+  const claude = await findClaude(env);
+  if (!claude) throw new Error('claude is not on PATH');
+  // npm installs claude.cmd on Windows, which only cmd.exe can start; the path comes from PATH and the arguments are fixed.
+  const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
+  const [command, args] = viaShell ? [`"${claude}"`, ['mcp', 'list']] : [claude, ['mcp', 'list']];
+  // A Pro-Tool-Call server the child starts mustn't list the connectors in turn.
+  const childEnv = { ...env, [NO_REFRESH_VAR]: '1' };
+  return new Promise((resolve, reject) => {
+    // execFile's own timeout keeps the process running until it fires, so the limit is an unref'd timer of ours.
+    const child = execFile(command, args, { cwd: tmpdir(), env: childEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: viaShell }, (err, stdout) => {
+      clearTimeout(limit);
+      if (err) reject(err);
+      else resolve(stdout);
+    });
+    const limit = setTimeout(() => child.kill(), 120_000);
     if (background) {
+      limit.unref();
       child.unref();
       for (const stream of [child.stdin, child.stdout, child.stderr]) (stream as unknown as { unref?: () => void } | null)?.unref?.();
     }
   });
+};
+
+/** Set in the environment of the `claude mcp list` this module runs; a server that sees it doesn't refresh. */
+export const NO_REFRESH_VAR = 'PTC_NO_CONNECTOR_REFRESH';
+
+/**
+ * `claude` from PATH's absolute folders only: an empty or relative entry would mean the working folder, which is the
+ * shared temporary folder here. On Windows, with PATHEXT's extensions.
+ */
+export async function findClaude(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
+  const windows = platform === 'win32';
+  const folders = (env['PATH'] ?? env['Path'] ?? '').split(windows ? ';' : ':').filter((d) => d && (windows ? win32.isAbsolute(d) : posix.isAbsolute(d)));
+  const names = windows ? (env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => `claude${e.toLowerCase()}`) : ['claude'];
+  for (const folder of folders) {
+    for (const name of names) {
+      const file = join(folder, name);
+      if (await stat(file).then((s) => s.isFile(), () => false)) return file;
+    }
+  }
+  return undefined;
+}
+
+/** A refresh another process started this long ago is taken as still running. */
+const LOCK_STALE_MS = 3 * 60 * 1000;
+
+/**
+ * Runs fn while holding `account-connectors.lock`, so sessions starting together list the connectors once; undefined
+ * when another process holds a recent lock.
+ */
+async function withRefreshLock<T>(env: NodeJS.ProcessEnv, fn: () => Promise<T>, now: () => number = Date.now): Promise<T | undefined> {
+  const lock = `${accountConnectorsFile(env)}.lock`;
+  await mkdir(dirname(lock), { recursive: true, mode: 0o700 });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await writeFile(lock, String(process.pid), { mode: 0o600, flag: 'wx' });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt) return undefined;
+      const age = await stat(lock).then((s) => now() - s.mtimeMs, () => 0);
+      // A file's time can be a little ahead of the clock: a new lock may look a few milliseconds old in the future.
+      if (age > -60_000 && age < LOCK_STALE_MS) return undefined;
+      // Left behind by a process that ended mid-refresh.
+      await rm(lock, { force: true });
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await rm(lock, { force: true }).catch(() => undefined);
+  }
+}
+
+/** The cached file as it is: the fields refreshAccountConnectors writes. */
+async function readCache(env: NodeJS.ProcessEnv): Promise<{ connectors?: unknown; connected?: unknown; listedAt?: unknown }> {
+  try {
+    const value: unknown = JSON.parse(await readFile(accountConnectorsFile(env), 'utf8'));
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * What a reload depends on in the cache: the connectors, not when they were listed. A server fingerprints this, so
+ * listing the same connectors again reloads nothing.
+ */
+export async function accountConnectorsFingerprint(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return JSON.stringify((await cachedAccountConnectors(env)).map((c) => [c.name, c.url]).sort());
+}
 
 /** Lists the account's connectors through Claude Code and caches them; undefined when Claude Code can't be run. */
 export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.env, run: () => Promise<string> = () => runClaudeMcpList(env)): Promise<AccountConnector[] | undefined> {
@@ -68,8 +149,10 @@ export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.
   } catch {
     return undefined;
   }
-  // Signed out or no connectors listed: keep the last list rather than forget it.
-  if (!connectors.length) return undefined;
+  // Signed out or no connectors listed: keep the last list rather than forget it, but record the attempt, so the next
+  // start doesn't list again (for a user without claude.ai connectors, that would be every start).
+  const empty = !connectors.length;
+  if (empty) connectors = await cachedAccountConnectors(env);
   const file = accountConnectorsFile(env);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
@@ -78,7 +161,7 @@ export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.
   const connected = await connectedNames(env);
   await writeFile(temp, `${JSON.stringify({ listedAt: new Date().toISOString(), connectors, connected }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   await rename(temp, file);
-  return connectors;
+  return empty ? undefined : connectors;
 }
 
 /** When the cached list was made; undefined without one. */
@@ -102,11 +185,16 @@ export async function ensureAccountConnectors(
   env: NodeJS.ProcessEnv = process.env,
   opts: { force?: boolean; maxAgeMs?: number; run?: () => Promise<string>; now?: () => number } = {},
 ): Promise<AccountConnector[] | undefined> {
-  const at = await accountConnectorsListedAt(env);
-  const age = at ? (opts.now ?? Date.now)() - at.getTime() : Infinity;
-  const fresh = age >= 0 && age < (opts.maxAgeMs ?? ACCOUNT_CONNECTORS_MAX_AGE_MS);
-  if (!opts.force && fresh && !(await missingConnectors(env)).length) return undefined;
-  return refreshAccountConnectors(env, opts.run);
+  const stale = async (): Promise<boolean> => {
+    const at = await accountConnectorsListedAt(env);
+    const age = at ? (opts.now ?? Date.now)() - at.getTime() : Infinity;
+    const fresh = age >= 0 && age < (opts.maxAgeMs ?? ACCOUNT_CONNECTORS_MAX_AGE_MS);
+    return !fresh || (await missingConnectors(env)).length > 0;
+  };
+  if (!opts.force && !(await stale())) return undefined;
+  // One process lists at a time; the others use its list. After waiting for nobody, check again: another process may
+  // have just listed them.
+  return withRefreshLock(env, async () => (opts.force || (await stale()) ? refreshAccountConnectors(env, opts.run) : undefined));
 }
 
 const connectedNames = async (env: NodeJS.ProcessEnv): Promise<string[]> =>

@@ -117,6 +117,11 @@ export interface ConnectorsState {
 export const connectorsRecordFile = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'claude-connectors.json');
 const MAX_RECORDED = 100;
 /**
+ * Deny entries written, as recorded: as many as can be written, so each one can be taken back. The connectors come
+ * from Claude Code's files (up to 200) and `claude mcp list` (up to 200); plugin copies, up to 500.
+ */
+const MAX_DENIED = 500;
+/**
  * A connector's id, as Claude Desktop's `session_connectors_status` gives it. Only ids, never display names: Claude
  * puts them into a shell command, and a name is chosen by whoever adds the connector (`$(…)` or a quote would run as
  * code), while an id is an opaque token of letters, digits and dashes.
@@ -141,18 +146,18 @@ interface ConnectorsRecord {
 
 const PLUGIN_SERVER_ID = /^plugin:[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const pluginIds = (value: unknown): string[] =>
-  [...new Set(Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && PLUGIN_SERVER_ID.test(v)) : [])].slice(0, MAX_RECORDED);
+  [...new Set(Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && PLUGIN_SERVER_ID.test(v)) : [])].slice(0, MAX_DENIED);
 
 /** A connector name as the profile takes it: one line of visible text, at most 100 characters. */
 export const isConnectorName = (name: unknown): name is string =>
   typeof name === 'string' && name.length > 0 && name.length <= 100 && name.trim() === name && !UNSAFE_NAME_CHARS.test(name);
-const names = (value: unknown): string[] => [...new Set(Array.isArray(value) ? value.filter(isConnectorName) : [])].slice(0, MAX_RECORDED);
+const names = (value: unknown, max = MAX_RECORDED): string[] => [...new Set(Array.isArray(value) ? value.filter(isConnectorName) : [])].slice(0, max);
 
 async function readRecord(file: string): Promise<ConnectorsRecord> {
   const record = await readJson(file, {}).catch(() => ({}) as Json);
   const mode = MODE_NAMES.find((m) => m === record['mode']);
   const scope = SCOPES.find((s) => s === record['scope']);
-  return { ...(mode ? { mode } : {}), ...(scope ? { scope } : {}), turnedOff: recordedNames(record), kept: names(record['kept']), denied: names(record['denied']), deniedPlugins: pluginIds(record['deniedPlugins']) };
+  return { ...(mode ? { mode } : {}), ...(scope ? { scope } : {}), turnedOff: recordedNames(record), kept: names(record['kept']), denied: names(record['denied'], MAX_DENIED), deniedPlugins: pluginIds(record['deniedPlugins']) };
 }
 
 /** The mode saved by the last `hide`, `show` or `keep`; unset before the first one. */
@@ -241,6 +246,15 @@ export interface HideRecord {
  * Saves the mode, the account connectors switched off (`off`) or back on, keeping the others, and what `hide`
  * kept and denied.
  */
+/** Throws what recordConnectors would throw for these connectors, before anything is written. */
+async function checkRecordable(off: readonly string[], on: readonly string[], env: NodeJS.ProcessEnv, denyAtMost: number): Promise<void> {
+  const record = await readRecord(connectorsRecordFile(env));
+  const back = new Set(on.map(connectorId));
+  const turnedOff = new Set([...record.turnedOff, ...off.map(connectorId)].filter((n) => !back.has(n)));
+  if (turnedOff.size > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
+  if (denyAtMost > MAX_DENIED) throw new Error(`at most ${MAX_DENIED} deny entries can be recorded; Claude Code lists ${denyAtMost}`);
+}
+
 export async function recordConnectors(
   mode: ConnectorsMode,
   off: readonly string[],
@@ -253,6 +267,7 @@ export async function recordConnectors(
   const back = new Set(on.map(connectorId));
   const turnedOff = [...new Set([...record.turnedOff, ...off.map(connectorId)])].filter((n) => !back.has(n));
   if (turnedOff.length > MAX_RECORDED) throw new Error(`at most ${MAX_RECORDED} connectors can be recorded`);
+  if (hide.denied.length > MAX_DENIED || (hide.deniedPlugins?.length ?? 0) > MAX_DENIED) throw new Error(`at most ${MAX_DENIED} deny entries can be recorded`);
   const next: Json = {
     mode,
     ...(mode === 'hide' ? { scope: hide.scope } : {}),
@@ -470,6 +485,8 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     copiesProblem = `Plugin copies of relayed servers were left as they were: ${(err as Error).message}`;
   }
   const pluginCopies = copies?.map((c) => c.id) ?? previous.deniedPlugins;
+  // Checked before the settings change: an entry written but not recorded would never be taken back.
+  await checkRecordable(off, on, env, [...(keepExceptions?.known ?? []), ...pluginCopies].length);
   const { changed, denied, deniedPlugins } = await setConnectors(mode, env, { ...(keepExceptions ? { keepExceptions } : {}), pluginCopies });
   const recorded = await recordConnectors(mode, off, on, env, { scope, kept: keepExceptions ? [...keepExceptions.keep] : [], denied, deniedPlugins });
   const state = await connectorsState(env);

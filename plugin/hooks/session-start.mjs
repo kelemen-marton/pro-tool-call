@@ -11,7 +11,7 @@
 // the others by name; the hook names the kept ones and flags connectors Claude Code has connected since, which are
 // neither kept nor denied yet.
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,8 +26,13 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 const isOff = (value) => value === false || (typeof value === 'string' && ['false', '0', 'no', 'off'].includes(value.trim().toLowerCase()));
 const isSet = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
+/** Claude Code's `.claude.json` grows with its project history, so the cap is generous; anything larger is skipped. */
+const MAX_READ = 64 * 1024 * 1024;
+
 async function readObject(file) {
   try {
+    const info = await stat(file);
+    if (!info.isFile() || info.size > MAX_READ) return {};
     const parsed = JSON.parse(await readFile(file, 'utf8'));
     return isObject(parsed) ? parsed : {};
   } catch {

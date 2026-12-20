@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -91,6 +91,36 @@ describe('environment plugins', () => {
     // The environment comes from the resolution without --env; one that doesn't manage plugins writes nothing.
     assert.match(await environmentsCommand(['apply', '--yes'], { ...deps(), env: { ...env, PTC_ENV: 'plain' } }), /doesn't manage plugins/);
     await assert.rejects(environmentsCommand(['apply', '--env', 'web'], { ...deps(), interactive: false }), /Pass --yes/);
+  });
+
+  it("apply refuses links a project could plant, keeps the file's mode, and keeps what was written while it asked", async () => {
+    const settings = join(project, '.claude', 'settings.local.json');
+    await json(settings, { permissions: { allow: [] } });
+    await chmod(settings, 0o600);
+    // A committed .bak link to a file outside the project.
+    const victim = join(dir, 'victim');
+    await writeFile(victim, 'untouched');
+    await symlink(victim, `${settings}.bak`);
+    await environmentsCommand(['apply', '--env', 'web', '--yes'], deps());
+    assert.equal(await readFile(victim, 'utf8'), 'untouched');
+    assert.equal((await lstat(`${settings}.bak`)).isSymbolicLink(), false);
+    assert.equal((await stat(settings)).mode & 0o777, 0o600);
+    // The settings file itself, or .claude, as a link: refused.
+    await rm(settings);
+    await symlink(victim, settings);
+    await assert.rejects(environmentsCommand(['apply', '--env', 'web', '--yes'], deps()), /link/);
+    const other = join(dir, 'other');
+    await mkdir(join(other, '.claude'), { recursive: true });
+    await rm(join(project, '.claude'), { recursive: true });
+    await symlink(join(other, '.claude'), join(project, '.claude'));
+    await assert.rejects(environmentsCommand(['apply', '--env', 'web', '--yes'], deps()), /link/);
+    assert.equal(await stat(join(other, '.claude', 'settings.local.json')).then(() => true, () => false), false);
+    // A rule written while the question waited is kept.
+    await rm(join(project, '.claude'));
+    await json(settings, {});
+    const asking = { ...deps(), confirm: async () => (await json(settings, { permissions: { allow: ['Bash(ls)'] } }), true) };
+    await environmentsCommand(['apply', '--env', 'web'], asking);
+    assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')).permissions, { allow: ['Bash(ls)'] });
   });
 
   it('the start-up hook warns when the folder differs from the environment', async () => {
