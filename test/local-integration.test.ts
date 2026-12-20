@@ -59,8 +59,9 @@ before(async () => {
         relay: { roots: true },
       },
       plainfx: { mcpMode: 'plain', mcpTools: { command: process.execPath, args: [FIXTURE] } },
+      wsfx: { mcpMode: 'plain', mcpTools: { command: process.execPath, args: [FIXTURE, '${workspaceFolder}'] } },
     },
-    environments: { one: 'files, plainfx', two: 'files:two' },
+    environments: { one: 'files, plainfx', two: 'files:two', ws: 'wsfx' },
   });
 });
 
@@ -124,6 +125,12 @@ describe('local servers end to end', () => {
     const client = await connected('one');
     assert.deepEqual(JSON.parse(answer(await call(client, 'files__roots'))).roots, [ROOT]);
     assert.match(answer(await call(client, 'plainfx__roots')), /^no roots: /);
+    await client.close();
+  });
+
+  it('fills ${workspaceFolder} from the client roots, without the roots opt-in', { skip: !posix && 'a POSIX root path' }, async () => {
+    const client = await connected('ws');
+    assert.deepEqual(JSON.parse(answer(await call(client, 'wsfx__whoami'))).args, ['/work/project']);
     await client.close();
   });
 

@@ -151,6 +151,14 @@ describe('connection pool', () => {
     assert.equal(await pool.workspaceFolder(), '/two');
   });
 
+  it('keeps the workspace folder given to a server that had already claimed a signature', async () => {
+    const pool = new ConnectionPool();
+    const owner = {};
+    pool.claim(owner, ['s1']);
+    pool.claim(owner, ['s1', 's2'], async () => '/w');
+    assert.equal(await pool.workspaceFolder(), '/w');
+  });
+
   it('gives an integration the same signature for the same profile and settings, another when either changes', () => {
     const read = (url: string) =>
       parseProfiles({ agents: { mon: { mcpMode: 'plain', mcpTools: { url }, auth: { type: 'none' }, sites: ['a.example.com', 'b.example.com'] } } }).integrations.get('mon')!;

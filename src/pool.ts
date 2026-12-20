@@ -48,8 +48,10 @@ export class ConnectionPool {
    */
   claim(owner: object, signatures: Iterable<string>, workspaceFolder?: WorkspaceFolder): void {
     const claim = this.#claims.get(owner);
-    if (claim) for (const s of signatures) claim.signatures.add(s);
-    else this.#claims.set(owner, { signatures: new Set(signatures), workspaceFolder });
+    if (claim) {
+      for (const s of signatures) claim.signatures.add(s);
+      if (workspaceFolder) claim.workspaceFolder = workspaceFolder;
+    } else this.#claims.set(owner, { signatures: new Set(signatures), workspaceFolder });
   }
 
   /** `owner` has closed: the connections no other server claims are closed. */
