@@ -455,6 +455,12 @@ const ProfileSchema = z
   })
   .strict();
 
+/** At most this many environments in one `extends` chain. */
+const MAX_EXTENDS_DEPTH = 10;
+
+/** At most this many environments in one `extends` list. */
+const MAX_PARENTS = 10;
+
 /** An environment: its selectors, and (object form) the parameters of the local servers it runs. */
 const EnvironmentSchema = z.union([
   z.string().max(2000),
@@ -462,8 +468,11 @@ const EnvironmentSchema = z.union([
     .object({
       /** What the environment is for: shown by `agents`, `list_agents` and the server instructions. */
       description: z.string().trim().min(1).max(500).optional(),
-      /** Another environment whose selectors and own instances this one starts from. */
-      extends: z.string().optional(),
+      /**
+       * The environment, or environments, whose selectors, plugins and own instances this one starts from: with
+       * several, the union of what each of them selects.
+       */
+      extends: z.union([z.string(), z.array(z.string()).min(1).max(MAX_PARENTS)]).optional(),
       select: z.string().max(2000).optional(),
       /** Per local agent: this environment's own instance. */
       instances: z.record(z.string(), InstanceSchema).optional(),
@@ -478,8 +487,6 @@ const EnvironmentSchema = z.union([
 ]);
 type EnvironmentInput = z.infer<typeof EnvironmentSchema>;
 
-/** At most this many environments in one `extends` chain. */
-const MAX_EXTENDS_DEPTH = 10;
 
 export const INTEGRATION_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -630,6 +637,12 @@ export interface Integration {
   sitesFixed?: boolean;
 }
 
+/**
+ * A `plugins` selector: a list (`a, !b`), or, for an environment that extends several, the union of what its parents'
+ * selectors enable, then its own list, whose `!x` can drop what any parent enables.
+ */
+export type PluginSelector = string | { from: PluginSelector[]; select: string };
+
 export interface Profiles {
   defaultAgent: string;
   integrations: Map<string, Integration>;
@@ -639,10 +652,15 @@ export interface Profiles {
   environmentInstances?: Record<string, Record<string, LocalInstance>>;
   /** What each environment is for, where the profile says. */
   environmentDescriptions?: Record<string, string>;
-  /** The environment each one extends, where it does. */
-  environmentParents?: Record<string, string>;
+  /** The environments each one extends, where it does, in the profile's order. */
+  environmentParents?: Record<string, string[]>;
+  /**
+   * Per environment that starts from the union of several (it extends several, or extends one that does): those
+   * environments, whose selections it merges before its own selectors in `environments`, which hold only what follows.
+   */
+  environmentBases?: Record<string, string[]>;
   /** Per environment that manages plugins: its `plugins` selector, after the ones it extends. */
-  environmentPlugins?: Record<string, string>;
+  environmentPlugins?: Record<string, PluginSelector>;
   /** The environment per Claude Desktop saved environment, by its name (`claudeEnvironments`). */
   claudeEnvironments?: Record<string, string>;
   /** Why the profile file's local servers were left out, when they were. */
@@ -1137,21 +1155,24 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
   let environments: Record<string, string> | undefined;
   let environmentInstances: Record<string, Record<string, LocalInstance>> | undefined;
   let environmentDescriptions: Record<string, string> | undefined;
-  let environmentParents: Record<string, string> | undefined;
-  let environmentPlugins: Record<string, string> | undefined;
+  let environmentParents: Record<string, string[]> | undefined;
+  let environmentBases: Record<string, string[]> | undefined;
+  let environmentPlugins: Record<string, PluginSelector> | undefined;
   const definitions = parsed.data.environments ?? {};
   for (const env of Object.keys(definitions)) {
     if (!ENVIRONMENT_NAME.test(env)) throw new Error(`Invalid ${source}: environment names must be lowercase letters, digits, - and _ (got "${env}")`);
     if (env === ALL_ENVIRONMENT) throw new Error(`Invalid ${source}: the environment name "${ALL_ENVIRONMENT}" is reserved: PTC_ENV=${ALL_ENVIRONMENT} loads every agent and site`);
   }
+  const resolved = new Map<string, ResolvedEnvironment>();
   for (const [env, definition] of Object.entries(definitions)) {
-    const { select, instances } = resolveEnvironment(definitions, env, source);
+    const { select, bases, plugins, instances } = resolveEnvironment(definitions, env, source, resolved);
     (environments ??= {})[env] = select;
-    const plugins = resolvePlugins(definitions, env);
+    if (bases) (environmentBases ??= {})[env] = bases;
     if (plugins !== undefined) (environmentPlugins ??= {})[env] = plugins;
     if (typeof definition !== 'string') {
       if (definition.description) (environmentDescriptions ??= {})[env] = definition.description;
-      if (definition.extends) (environmentParents ??= {})[env] = definition.extends;
+      const parents = parentsOf(definition);
+      if (parents.length) (environmentParents ??= {})[env] = parents;
     }
     if (!instances) continue;
     for (const agent of Object.keys(instances)) {
@@ -1169,6 +1190,7 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     ...(environmentInstances ? { environmentInstances } : {}),
     ...(environmentDescriptions ? { environmentDescriptions } : {}),
     ...(environmentParents ? { environmentParents } : {}),
+    ...(environmentBases ? { environmentBases } : {}),
     ...(environmentPlugins ? { environmentPlugins } : {}),
     ...(claudeEnvironments && Object.keys(claudeEnvironments).length ? { claudeEnvironments } : {}),
     ...(terminalClients ? { terminalClients } : {}),
@@ -1177,28 +1199,61 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
   };
 }
 
+interface ResolvedEnvironment {
+  /** Its selectors, after those of the environments it extends; with `bases`, only what follows them. */
+  select: string;
+  /** The environments whose union it starts from, when it extends several (directly or through one that does). */
+  bases?: string[];
+  plugins?: PluginSelector;
+  instances?: Record<string, LocalInstance>;
+  /** How many environments deep its `extends` goes, itself included. */
+  height: number;
+}
+
+const parentsOf = (definition: Exclude<EnvironmentInput, string>): string[] =>
+  definition.extends === undefined ? [] : typeof definition.extends === 'string' ? [definition.extends] : definition.extends;
+
+/** Selector lists joined, each item once (the first time it comes): a list's exclusions apply after its inclusions either way. */
+const joinSelectors = (...parts: Array<string | undefined>): string => [
+  ...new Set(parts.flatMap((p) => (p ?? '').split(',')).map((item) => item.trim()).filter(Boolean)),
+].join(', ');
+
 /**
- * An environment's selectors and own instances, with those of the environments it extends first: its own
- * selectors come after the parent's (exclusions apply after every inclusion, so `!x` can drop what the parent
- * selects), and its own instance of an agent replaces the parent's.
+ * An environment's selectors, plugins and own instances, with those of the environments it extends first.
+ *
+ * With one parent, its own selectors come after the parent's (exclusions apply after every inclusion, so `!x` can
+ * drop what the parent selects). With several, it starts from the union of what each parent selects, so one
+ * parent's `!x` doesn't drop what another selects; its own selectors follow, and its `!x` applies to the union. The
+ * same goes for `plugins`. Own instances: the parents', later ones replacing earlier ones, then its own.
  */
 function resolveEnvironment(
   definitions: Record<string, EnvironmentInput>,
   env: string,
   source: string,
+  resolved: Map<string, ResolvedEnvironment>,
   chain: string[] = [],
-): { select: string; instances?: Record<string, LocalInstance> } {
+): ResolvedEnvironment {
+  const done = resolved.get(env);
+  if (done) return done;
   const definition = definitions[env]!;
-  if (typeof definition === 'string') return { select: definition };
+  if (typeof definition === 'string') {
+    const result = { select: definition, height: 1 };
+    resolved.set(env, result);
+    return result;
+  }
   const own = definition.select ?? '';
-  const parentName = definition.extends;
-  if (parentName === undefined) return { select: own, ...(definition.instances ? { instances: definition.instances } : {}) };
+  const parentNames = parentsOf(definition);
   const path = [...chain, env];
-  if (parentName === ALL_ENVIRONMENT) throw new Error(`Invalid ${source}: environment ${env} extends "${ALL_ENVIRONMENT}", which is not an environment of the profile`);
-  if (!Object.hasOwn(definitions, parentName)) throw new Error(`Invalid ${source}: environment ${env} extends ${parentName}, which the profile doesn't define`);
-  if (path.includes(parentName)) throw new Error(`Invalid ${source}: environments extend each other in a loop: ${[...path, parentName].join(' -> ')}`);
-  if (path.length >= MAX_EXTENDS_DEPTH) throw new Error(`Invalid ${source}: environment ${env} is more than ${MAX_EXTENDS_DEPTH} environments deep in "extends"`);
-  const parent = resolveEnvironment(definitions, parentName, source, path);
+  for (const [i, parentName] of parentNames.entries()) {
+    if (parentName === ALL_ENVIRONMENT) throw new Error(`Invalid ${source}: environment ${env} extends "${ALL_ENVIRONMENT}", which is not an environment of the profile`);
+    if (!Object.hasOwn(definitions, parentName)) throw new Error(`Invalid ${source}: environment ${env} extends ${parentName}, which the profile doesn't define`);
+    if (parentNames.indexOf(parentName) !== i) throw new Error(`Invalid ${source}: environment ${env} extends ${parentName} twice`);
+    if (path.includes(parentName)) throw new Error(`Invalid ${source}: environments extend each other in a loop: ${[...path, parentName].join(' -> ')}`);
+  }
+  const parents = parentNames.map((name) => resolveEnvironment(definitions, name, source, resolved, path));
+  const height = 1 + Math.max(0, ...parents.map((p) => p.height));
+  if (height > MAX_EXTENDS_DEPTH) throw new Error(`Invalid ${source}: environment ${env} is more than ${MAX_EXTENDS_DEPTH} environments deep in "extends"`);
+
   // A parent's own instance of a local server is not inherited when this environment leaves the server out
   // (`!x`) or picks one of its named instances (`x:name`): this environment's choice wins.
   const overridden = new Set<string>();
@@ -1208,28 +1263,35 @@ function resolveEnvironment(
     if (excluded && !excluded.includes(':')) overridden.add(excluded);
     else if (!excluded && item.includes(':') && !item.startsWith('tag:')) overridden.add(item.slice(0, item.indexOf(':')).trim());
   }
-  const inherited = Object.fromEntries(Object.entries(parent.instances ?? {}).filter(([agent]) => !overridden.has(agent)));
+  const fromParents = Object.assign({}, ...parents.map((p) => p.instances ?? {})) as Record<string, LocalInstance>;
+  const inherited = Object.fromEntries(Object.entries(fromParents).filter(([agent]) => !overridden.has(agent)));
   const instances = Object.keys(inherited).length || definition.instances ? { ...inherited, ...definition.instances } : undefined;
-  return { select: [parent.select, own].filter((s) => s.trim()).join(', '), ...(instances ? { instances } : {}) };
-}
 
-/**
- * An environment's `plugins`, after those of the environments it extends (so `!x` can drop a parent's); undefined
- * when none in the chain says. The chain was checked by resolveEnvironment.
- */
-function resolvePlugins(definitions: Record<string, EnvironmentInput>, env: string): string | undefined {
-  const parts: string[] = [];
-  let seen = false;
-  for (let name: string | undefined = env, depth = 0; name !== undefined && depth <= MAX_EXTENDS_DEPTH; depth++) {
-    const definition: EnvironmentInput | undefined = definitions[name];
-    if (definition === undefined || typeof definition === 'string') break;
-    if (definition.plugins !== undefined) {
-      seen = true;
-      parts.unshift(definition.plugins);
-    }
-    name = definition.extends;
+  let select: string;
+  let bases: string[] | undefined;
+  let plugins: PluginSelector | undefined;
+  if (parents.length <= 1) {
+    const parent = parents[0];
+    select = joinSelectors(parent?.select, own);
+    bases = parent?.bases;
+    const inheritedPlugins = parent?.plugins;
+    if (typeof inheritedPlugins === 'object') plugins = { from: inheritedPlugins.from, select: joinSelectors(inheritedPlugins.select, definition.plugins) };
+    else if (inheritedPlugins !== undefined || definition.plugins !== undefined) plugins = joinSelectors(inheritedPlugins, definition.plugins);
+  } else {
+    select = joinSelectors(own);
+    bases = parentNames;
+    const from = parents.map((p) => p.plugins).filter((p): p is PluginSelector => p !== undefined);
+    if (from.length || definition.plugins !== undefined) plugins = { from, select: joinSelectors(definition.plugins) };
   }
-  return seen ? parts.filter((p) => p.trim()).join(', ') : undefined;
+  const result: ResolvedEnvironment = {
+    select,
+    height,
+    ...(bases ? { bases } : {}),
+    ...(plugins !== undefined ? { plugins } : {}),
+    ...(instances ? { instances } : {}),
+  };
+  resolved.set(env, result);
+  return result;
 }
 
 /** Built-in configuration when no profile file exists: just Rovo. */

@@ -94,8 +94,13 @@ function subtract(from: Selection, removed: Selection, profiles: Profiles): void
   }
 }
 
-/** The agents and sites a selector list activates, with a warning for each selector that matches nothing. */
-export function select(profiles: Profiles, selectors: string): { selection: Selection; warnings: string[]; picks: Map<string, string[]>; errors: string[] } {
+type Selected = { selection: Selection; warnings: string[]; picks: Map<string, string[]>; errors: string[] };
+
+/**
+ * The agents and sites a selector list activates, with a warning for each selector that matches nothing. `bases` are
+ * selections it starts from (an environment's parents, when it extends several): its exclusions apply to them too.
+ */
+export function select(profiles: Profiles, selectors: string, bases: readonly Selected[] = []): Selected {
   const included: Selection = new Map();
   const excluded: Selection = new Map();
   const warnings: string[] = [];
@@ -125,9 +130,29 @@ export function select(profiles: Profiles, selectors: string): { selection: Sele
     if (!matched.size) warnings.push(`"${item}" matches no agent or site`);
     merge(negated ? excluded : included, matched);
   }
+  for (const base of bases) {
+    merge(included, base.selection);
+    for (const [agent, instances] of base.picks) picks.set(agent, [...(picks.get(agent) ?? []), ...instances]);
+  }
   subtract(included, excluded, profiles);
   for (const agent of picks.keys()) if (!included.has(agent)) picks.delete(agent);
-  return { selection: included, warnings, picks, errors };
+  const unique = (list: string[]): string[] => [...new Set(list)];
+  return {
+    selection: included,
+    warnings: unique([...bases.flatMap((b) => b.warnings), ...warnings]),
+    picks,
+    errors: unique([...bases.flatMap((b) => b.errors), ...errors]),
+  };
+}
+
+/** What an environment activates: the union of its bases' selections (see Profiles.environmentBases), then its own. */
+export function selectEnvironment(profiles: Profiles, environment: string, memo = new Map<string, Selected>()): Selected {
+  const done = memo.get(environment);
+  if (done) return done;
+  const bases = (profiles.environmentBases?.[environment] ?? []).map((base) => selectEnvironment(profiles, base, memo));
+  const result = select(profiles, profiles.environments![environment]!, bases);
+  memo.set(environment, result);
+  return result;
 }
 
 /**
@@ -163,8 +188,9 @@ function withLocalRuns(profiles: Profiles, picks: Map<string, string[]>, environ
 
 /** Every environment's problems with local servers, so a profile with them is refused when it is loaded. */
 export function checkEnvironments(profiles: Profiles, source = 'profiles'): void {
-  for (const [name, selectors] of Object.entries(profiles.environments ?? {})) {
-    const { selection, picks, errors } = select(profiles, selectors);
+  const memo = new Map<string, Selected>();
+  for (const name of Object.keys(profiles.environments ?? {})) {
+    const { selection, picks, errors } = selectEnvironment(profiles, name, memo);
     const resolved = withLocalRuns(narrow(profiles, selection), picks, name);
     const all = [...errors, ...resolved.errors];
     if (all.length) throw new Error(`Invalid ${source}: environment ${name}: ${all.join('; ')}`);
@@ -341,7 +367,7 @@ function everything(profiles: Profiles): Profiles {
 }
 
 function activateEnvironment(profiles: Profiles, environment: string, how: Pick<Activation, 'source' | 'variable'>): Activation {
-  const { selection, warnings, picks, errors } = select(profiles, profiles.environments![environment]!);
+  const { selection, warnings, picks, errors } = selectEnvironment(profiles, environment);
   const resolved = withLocalRuns(narrow(profiles, selection), picks, environment);
   const problems = [...errors, ...resolved.errors];
   // Fail closed: running some other setup of a local server than the one meant could expose the wrong folders.
@@ -381,10 +407,14 @@ export function describeEnvironments(profiles: Profiles): string | undefined {
   const lines = ['Environments:'];
   for (const name of names) {
     const description = profiles.environmentDescriptions?.[name];
-    const parent = profiles.environmentParents?.[name];
+    const parents = profiles.environmentParents?.[name];
+    const bases = profiles.environmentBases?.[name];
     const selectors = profiles.environments![name]!.trim();
+    const selects = bases
+      ? `what ${bases.join(', ')} select${selectors ? `, then ${selectors}` : ''}`
+      : selectors || '(nothing)';
     lines.push(`- ${name}${description ? `: ${description}` : ''}`);
-    lines.push(`  ${parent ? `extends ${parent}; ` : ''}selects: ${selectors || '(nothing)'}`);
+    lines.push(`  ${parents ? `extends ${parents.join(', ')}; ` : ''}selects: ${selects}`);
   }
   return lines.join('\n');
 }

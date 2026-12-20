@@ -851,12 +851,16 @@ A project or client environment should load only the integrations and sites it u
 | unset or `true` | an unknown name | Nothing (a typo should not load the wrong tools) |
 | `false`, or any other value | ignored | Nothing |
 
-An environment can also be an object with `select`, `plugins` (see [Plugins per environment](#environments-which-integrations-load-where)), a `description` (what it is for, up to 500 characters) and `extends`, which starts from another environment: its selectors come first, the environment's own follow (so `!x` can drop what the parent selects), and its own instances (see [Local servers](#local-servers)) replace the parent's. A change to the parent applies to every environment that extends it. Loops and chains deeper than 10 are refused.
+An environment can also be an object with `select`, `plugins` (see [Plugins per environment](#environments-which-integrations-load-where)), a `description` (what it is for, up to 500 characters) and `extends`, which starts from another environment: its selectors come first, the environment's own follow (so `!x` can drop what the parent selects), and its own instances (see [Local servers](#local-servers)) replace the parent's. A change to the parent applies to every environment that extends it.
+
+`extends` can also list several environments (up to 10). The environment then starts from the union of what each of them selects, each integration, site and plugin once: one parent's `!x` doesn't drop what another selects, while the environment's own `!x` applies to the whole union. Its own instances replace those of the parents, and a later parent's replace an earlier one's. An environment that extends one with several parents starts from the same union. Two parents may extend the same environment; loops, a parent named twice and chains deeper than 10 are refused.
 
 ```json
 "environments": {
   "app-dev": { "description": "App development", "select": "rovo, filesystem" },
-  "irt": { "description": "Development plus monitoring and incident response", "extends": "app-dev", "select": "monitoring" }
+  "irt": { "description": "Development plus monitoring and incident response", "extends": "app-dev", "select": "monitoring" },
+  "web": { "description": "Web development", "select": "astro-docs, cloudflare" },
+  "spikes": { "description": "Experiments: everything of the others", "extends": ["irt", "web"] }
 }
 ```
 
@@ -888,7 +892,8 @@ The saved environment is found, read-only, in Claude Desktop's data folder (`cla
 
 **Plugins per environment.** Only Claude Code loads plugins (their skills, commands, hooks and language servers), so
 an environment can also say which ones a project folder enables, in `plugins`: names or `<name>@<marketplace>`,
-comma-separated, `!` to leave one out, after those of the environment it `extends`:
+comma-separated, `!` to leave one out, after those of the environment it `extends`. With several in `extends`, every
+plugin any of them enables is on, then the environment's own list applies, as for `select`:
 
 ```json
 "web": { "extends": "app-dev", "plugins": "frontend-design, typescript-lsp, cloudflare, !data" }

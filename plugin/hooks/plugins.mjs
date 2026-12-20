@@ -39,37 +39,60 @@ export async function installedPlugins(env = process.env) {
 
 /** As choosePlugins in src/environment-plugins.ts. */
 export function choosePlugins(selector, plugins) {
-  const included = new Set();
-  const excluded = new Set();
   const unknown = [];
-  for (const raw of selector.split(',')) {
-    const item = raw.trim();
-    if (!item) continue;
-    const out = item.startsWith('!');
-    const want = (out ? item.slice(1) : item).trim().toLowerCase();
-    const hits = plugins.filter((p) => (want.includes('@') ? p.id.toLowerCase() === want : p.name.toLowerCase() === want));
-    if (!hits.length) unknown.push(item);
-    for (const p of hits) (out ? excluded : included).add(p.id);
-  }
+  const memo = new Map();
+  const chosen = (current) => {
+    const done = memo.get(current);
+    if (done) return done;
+    const list = typeof current === 'string' ? current : current.select;
+    const included = new Set(typeof current === 'string' ? [] : current.from.flatMap((from) => [...chosen(from)]));
+    const excluded = new Set();
+    for (const raw of list.split(',')) {
+      const item = raw.trim();
+      if (!item) continue;
+      const out = item.startsWith('!');
+      const want = (out ? item.slice(1) : item).trim().toLowerCase();
+      const hits = plugins.filter((p) => (want.includes('@') ? p.id.toLowerCase() === want : p.name.toLowerCase() === want));
+      if (!hits.length && !unknown.includes(item)) unknown.push(item);
+      for (const p of hits) (out ? excluded : included).add(p.id);
+    }
+    for (const id of excluded) included.delete(id);
+    memo.set(current, included);
+    return included;
+  };
+  const on = chosen(selector);
   const enabled = {};
-  for (const p of plugins) enabled[p.id] = p.name === 'pro-tool-call' || (included.has(p.id) && !excluded.has(p.id));
+  for (const p of plugins) enabled[p.id] = p.name === 'pro-tool-call' || on.has(p.id);
   return { enabled, unknown };
 }
 
-/** An environment's plugins selector after those it extends; undefined when none in the chain says. */
+const joinSelectors = (...parts) => [...new Set(parts.flatMap((p) => (typeof p === 'string' ? p : '').split(',')).map((item) => item.trim()).filter(Boolean))].join(', ');
+
+/**
+ * An environment's plugins selector after those it extends, as resolveEnvironment in src/profiles.ts builds it: with
+ * several parents, { from: [their selectors], select: its own }; undefined when none it extends says.
+ */
 export function environmentPlugins(environments, name) {
-  const parts = [];
-  let seen = false;
-  for (let depth = 0; name !== undefined && depth <= 10; depth++) {
-    const definition = isObject(environments) ? environments[name] : undefined;
-    if (!isObject(definition)) break;
-    if (typeof definition.plugins === 'string') {
-      seen = true;
-      parts.unshift(definition.plugins);
+  const memo = new Map();
+  const resolve = (current, depth) => {
+    if (memo.has(current)) return memo.get(current);
+    const definition = isObject(environments) ? environments[current] : undefined;
+    if (!isObject(definition) || depth > 10) return undefined;
+    const own = typeof definition.plugins === 'string' ? definition.plugins : undefined;
+    const parents = typeof definition.extends === 'string' ? [definition.extends] : Array.isArray(definition.extends) ? definition.extends.filter((p) => typeof p === 'string') : [];
+    let result;
+    if (parents.length <= 1) {
+      const inherited = parents.length ? resolve(parents[0], depth + 1) : undefined;
+      if (isObject(inherited)) result = { from: inherited.from, select: joinSelectors(inherited.select, own) };
+      else if (inherited !== undefined || own !== undefined) result = joinSelectors(inherited, own);
+    } else {
+      const from = parents.map((p) => resolve(p, depth + 1)).filter((p) => p !== undefined);
+      if (from.length || own !== undefined) result = { from, select: joinSelectors(own) };
     }
-    name = typeof definition.extends === 'string' ? definition.extends : undefined;
-  }
-  return seen ? parts.filter((p) => p.trim()).join(', ') : undefined;
+    memo.set(current, result);
+    return result;
+  };
+  return resolve(name, 0);
 }
 
 /** The plugins whose entry in the folder's settings.local.json differs from the selector's choice. */

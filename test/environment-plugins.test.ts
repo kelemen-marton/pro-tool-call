@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { choosePlugins, installedPlugins } from '../src/environment-plugins.ts';
 import { environmentsCommand } from '../src/environments.ts';
-import { parseProfiles } from '../src/profiles.ts';
+import { parseProfiles, type PluginSelector } from '../src/profiles.ts';
 
-type HookPlugins = { choosePlugins: typeof choosePlugins; environmentPlugins: (envs: unknown, name: string) => string | undefined };
+type HookPlugins = { choosePlugins: typeof choosePlugins; environmentPlugins: (envs: unknown, name: string) => PluginSelector | undefined };
 const hookPlugins = (await import(new URL('../plugin/hooks/plugins.mjs', import.meta.url).href)) as HookPlugins;
 const sessionStart = (await import(new URL('../plugin/hooks/session-start.mjs', import.meta.url).href)) as {
   sessionStartOutput: (env: NodeJS.ProcessEnv, appDir?: string) => Promise<{ systemMessage: string }>;
@@ -61,6 +61,35 @@ describe('environment plugins', () => {
     assert.equal(profiles.environmentPlugins!['tools'], 'docker-skills');
     assert.equal(profiles.environmentPlugins!['plain'], undefined);
     assert.equal(hookPlugins.environmentPlugins(environments, 'web'), profiles.environmentPlugins!['web']);
+  });
+
+  it('extending several: enables what any parent does, applies only its own exclusions to the union, each plugin once', async () => {
+    const several = {
+      ...environments,
+      lsp: { plugins: 'typescript-lsp, cloudflare' },
+      every: { extends: ['web', 'base', 'lsp'], plugins: 'cloudflare' },
+      trimmed: { extends: ['web', 'lsp'], plugins: '!cloudflare' },
+      child: { extends: 'every', plugins: '!typescript-lsp' },
+      none: { extends: ['plain', 'plain2'], select: 'rovo' },
+      plain2: 'rovo',
+    };
+    const profiles = parseProfiles({ agents, environments: several });
+    const web = 'typescript-lsp, frontend-design, cloudflare, !frontend-design';
+    assert.deepEqual(profiles.environmentPlugins!['every'], { from: [web, 'typescript-lsp, frontend-design', 'typescript-lsp, cloudflare'], select: 'cloudflare' });
+    assert.deepEqual(profiles.environmentPlugins!['child'], { from: [web, 'typescript-lsp, frontend-design', 'typescript-lsp, cloudflare'], select: 'cloudflare, !typescript-lsp' });
+    assert.equal(profiles.environmentPlugins!['none'], undefined);
+    for (const name of ['every', 'trimmed', 'child', 'none', 'web']) assert.deepEqual(hookPlugins.environmentPlugins(several, name), profiles.environmentPlugins![name], name);
+
+    const plugins = await installedPlugins(env);
+    const on = (name: string) => Object.entries(choosePlugins(profiles.environmentPlugins![name]!, plugins).enabled).filter(([, v]) => v).map(([id]) => id);
+    // web leaves frontend-design out, but base enables it: the union wins.
+    assert.deepEqual(on('every'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'frontend-design@synced', 'typescript-lsp@synced']);
+    assert.deepEqual(on('trimmed'), ['pro-tool-call@pro-tool-call', 'typescript-lsp@synced']);
+    assert.deepEqual(on('child'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'frontend-design@synced']);
+    for (const name of ['every', 'trimmed', 'child']) {
+      assert.deepEqual(hookPlugins.choosePlugins(profiles.environmentPlugins![name]!, plugins), choosePlugins(profiles.environmentPlugins![name]!, plugins), name);
+    }
+    assert.deepEqual(choosePlugins({ from: ['missing', 'missing'], select: 'missing' }, plugins).unknown, ['missing']);
   });
 
   it('chooses by name or id, leaves out with !, keeps Pro-Tool-Call on, and the hook agrees', async () => {

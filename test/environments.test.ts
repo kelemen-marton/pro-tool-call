@@ -23,7 +23,7 @@ describe('environments: extends', () => {
   it('starts from the parent and adds its own selectors', () => {
     const all = profiles({ dev: 'rovo', irt: { extends: 'dev', select: 'mon' } });
     assert.equal(all.environments!['irt'], 'rovo, mon');
-    assert.deepEqual(all.environmentParents, { irt: 'dev' });
+    assert.deepEqual(all.environmentParents, { irt: ['dev'] });
     assert.deepEqual(loaded(activate(all, { PTC_ENV: 'irt' })), { rovo: 'all', mon: 'stage,prod' });
   });
 
@@ -77,6 +77,100 @@ describe('environments: extends', () => {
     const chain: Record<string, unknown> = { e0: 'rovo' };
     for (let i = 1; i <= 11; i++) chain[`e${i}`] = { extends: `e${i - 1}` };
     assert.throws(() => profiles(chain), /more than 10 environments deep/);
+  });
+});
+
+describe('environments: extends several', () => {
+  const local = { ...agents, files: { ...agents.files, instances: { inbox: { args: ['/inbox'] } } } };
+
+  it('starts from the union of the parents, then adds its own selectors', () => {
+    const all = profiles({ dev: 'rovo', ops: 'mon:prod', both: { extends: ['dev', 'ops'], select: 'files' } });
+    assert.deepEqual(all.environmentParents, { both: ['dev', 'ops'] });
+    assert.deepEqual(all.environmentBases, { both: ['dev', 'ops'] });
+    assert.equal(all.environments!['both'], 'files');
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'both' })), { rovo: 'all', mon: 'prod', files: 'all' });
+  });
+
+  it("keeps a parent's exclusion to that parent, and applies its own to the union", () => {
+    const all = profiles({
+      dev: 'rovo, mon',
+      quiet: { extends: 'dev', select: '!mon:stage' },
+      both: { extends: ['quiet', 'dev'] },
+      less: { extends: ['quiet', 'dev'], select: '!mon:prod' },
+    });
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'quiet' })), { rovo: 'all', mon: 'prod' });
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'both' })), { rovo: 'all', mon: 'stage,prod' });
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'less' })), { rovo: 'all', mon: 'stage' });
+  });
+
+  it('passes the union on through a single extends', () => {
+    const all = profiles({ dev: 'rovo', ops: 'mon', both: { extends: ['dev', 'ops'], select: 'files' }, child: { extends: 'both', select: '!mon:stage' } });
+    assert.deepEqual(all.environmentBases!['child'], ['dev', 'ops']);
+    assert.equal(all.environments!['child'], 'files, !mon:stage');
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'child' })), { rovo: 'all', mon: 'prod', files: 'all' });
+  });
+
+  it('accepts a diamond, and takes what the shared parent selects once', () => {
+    const all = profiles({
+      base: { select: 'rovo', instances: { files: { args: ['/base'] } } },
+      left: { extends: 'base', select: 'files, rovo' },
+      right: { extends: 'base', select: 'mon:prod, rovo' },
+      top: { extends: ['left', 'right'] },
+    });
+    assert.equal(all.environments!['left'], 'rovo, files');
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'top' })), { rovo: 'all', files: 'all', mon: 'prod' });
+    assert.deepEqual(all.environmentInstances!['top'], { files: { args: ['/base'] } });
+  });
+
+  it("takes the parents' own instances, later ones replacing earlier ones, and its own replacing them all", () => {
+    const all = profiles({
+      a: { select: 'files', instances: { files: { args: ['/a'] } } },
+      b: { select: 'rovo', instances: { files: { args: ['/b'] } } },
+      ab: { extends: ['a', 'b'] },
+      ba: { extends: ['b', 'a'] },
+      own: { extends: ['a', 'b'], instances: { files: { args: ['/own'] } } },
+    });
+    assert.deepEqual(all.environmentInstances!['ab'], { files: { args: ['/b'] } });
+    assert.deepEqual(all.environmentInstances!['ba'], { files: { args: ['/a'] } });
+    assert.deepEqual(activate(all, { PTC_ENV: 'own' }).profiles.integrations.get('files')!.localRun!.args, ['-y', 'server-fs', '/own']);
+  });
+
+  it("drops the parents' own instances when it leaves the server out", () => {
+    const all = parseProfiles({
+      agents: local,
+      environments: { a: { select: 'rovo, files', instances: { files: { args: ['/a'] } } }, b: 'mon', none: { extends: ['a', 'b'], select: '!files' } },
+    });
+    assert.equal(all.environmentInstances!['none'], undefined);
+    assert.deepEqual(loaded(activate(all, { PTC_ENV: 'none' })), { rovo: 'all', mon: 'stage,prod' });
+  });
+
+  it('refuses a loop through any parent, a parent named twice, an unknown parent, an empty list and a chain too deep', () => {
+    assert.throws(() => profiles({ a: 'rovo', b: { extends: ['a', 'c'] }, c: { extends: 'b' } }), /loop: b -> c -> b/);
+    assert.throws(() => profiles({ a: 'rovo', b: { extends: ['a', 'a'] } }), /environment b extends a twice/);
+    assert.throws(() => profiles({ a: 'rovo', b: { extends: ['a', 'x'] } }), /environment b extends x, which the profile doesn't define/);
+    assert.throws(() => profiles({ a: 'rovo', b: { extends: ['a', 'all'] } }), /extends "all"/);
+    assert.throws(() => profiles({ a: { extends: [] } }));
+    const chain: Record<string, unknown> = { e0: 'rovo', side: 'mon' };
+    for (let i = 1; i <= 10; i++) chain[`e${i}`] = { extends: i === 10 ? ['side', `e${i - 1}`] : `e${i - 1}` };
+    assert.throws(() => profiles(chain), /environment e10 is more than 10 environments deep/);
+  });
+
+  it('is listed with every parent', () => {
+    const all = profiles({ dev: 'rovo', ops: 'mon', both: { extends: ['dev', 'ops'], select: 'files' }, same: { extends: ['dev', 'ops'] } });
+    assert.equal(
+      describeEnvironments(all),
+      [
+        'Environments:',
+        '- dev',
+        '  selects: rovo',
+        '- ops',
+        '  selects: mon',
+        '- both',
+        '  extends dev, ops; selects: what dev, ops select, then files',
+        '- same',
+        '  extends dev, ops; selects: what dev, ops select',
+      ].join('\n'),
+    );
   });
 });
 

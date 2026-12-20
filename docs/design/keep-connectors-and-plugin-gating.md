@@ -102,7 +102,9 @@ An environment gains a `plugins` selector, written like `select`:
 ```
 
 `plugins` names installed plugins (`<plugin>` or `<plugin>@<marketplace>`), comma-separated, `!` to leave one out,
-after those of the environment it extends. Plugins have no tags, so there is no `tag:`. Unset means "don't manage
+after those of the environment it extends. An environment that extends several starts from the union of the plugins
+each of them enables, so one parent's `!x` doesn't drop what another enables; its own `!x` applies to the union.
+Plugins have no tags, so there is no `tag:`. Unset means "don't manage
 plugins" for that environment. The installed plugins are those in Claude Code's registry and those synced from the
 account, which Claude Code names `<name>@synced` (tested: a project's `enabledPlugins` turns them off); its built-in
 plugins and the skills folder aren't managed.

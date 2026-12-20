@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { claudeConfigDir } from './claude-connectors.ts';
 import { isObject, readObject } from './connector-candidates.ts';
 import { APP_NAME } from './meta.ts';
+import type { PluginSelector } from './profiles.ts';
 
 export interface InstalledPlugin {
   id: string;
@@ -48,22 +49,35 @@ export interface PluginChoice {
   unknown: string[];
 }
 
-/** What an environment's `plugins` selector turns on and off among the installed plugins. */
-export function choosePlugins(selector: string, plugins: readonly InstalledPlugin[]): PluginChoice {
-  const included = new Set<string>();
-  const excluded = new Set<string>();
+/**
+ * What an environment's `plugins` selector turns on and off among the installed plugins. A list's `!x` applies after
+ * its inclusions; one that starts from several parents enables what any of them does, then applies its own list.
+ */
+export function choosePlugins(selector: PluginSelector, plugins: readonly InstalledPlugin[]): PluginChoice {
   const unknown: string[] = [];
-  for (const raw of selector.split(',')) {
-    const item = raw.trim();
-    if (!item) continue;
-    const out = item.startsWith('!');
-    const want = (out ? item.slice(1) : item).trim().toLowerCase();
-    const hits = plugins.filter((p) => (want.includes('@') ? p.id.toLowerCase() === want : p.name.toLowerCase() === want));
-    if (!hits.length) unknown.push(item);
-    for (const p of hits) (out ? excluded : included).add(p.id);
-  }
+  const memo = new Map<PluginSelector, Set<string>>();
+  const chosen = (current: PluginSelector): Set<string> => {
+    const done = memo.get(current);
+    if (done) return done;
+    const list = typeof current === 'string' ? current : current.select;
+    const included = new Set(typeof current === 'string' ? [] : current.from.flatMap((from) => [...chosen(from)]));
+    const excluded = new Set<string>();
+    for (const raw of list.split(',')) {
+      const item = raw.trim();
+      if (!item) continue;
+      const out = item.startsWith('!');
+      const want = (out ? item.slice(1) : item).trim().toLowerCase();
+      const hits = plugins.filter((p) => (want.includes('@') ? p.id.toLowerCase() === want : p.name.toLowerCase() === want));
+      if (!hits.length && !unknown.includes(item)) unknown.push(item);
+      for (const p of hits) (out ? excluded : included).add(p.id);
+    }
+    for (const id of excluded) included.delete(id);
+    memo.set(current, included);
+    return included;
+  };
+  const on = chosen(selector);
   const enabled: Record<string, boolean> = {};
-  for (const p of plugins) enabled[p.id] = p.name === APP_NAME || (included.has(p.id) && !excluded.has(p.id));
+  for (const p of plugins) enabled[p.id] = p.name === APP_NAME || on.has(p.id);
   return { enabled, unknown };
 }
 

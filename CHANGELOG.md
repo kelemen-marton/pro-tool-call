@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An environment's `extends` can list several environments, as in `"extends": ["app-dev", "web"]`. It starts from the union of what each selects and enables (`select` and `plugins`), each integration, site and plugin once: one parent's `!x` doesn't drop what another selects, and the environment's own `!x` applies to the union. Own instances: the parents', a later one replacing an earlier one's, then the environment's own. A shared grandparent (a diamond) is allowed; loops, a parent named twice and chains deeper than 10 are refused. `ptc integrations` and `ptc environments` list every parent.
+
 ## [0.15.1] - 2026-12-20
 
 ### Fixed
