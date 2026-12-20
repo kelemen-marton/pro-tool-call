@@ -286,9 +286,10 @@ describe('environment overrides: the run record', () => {
       { environment: 'payments', chosenBy: 'PTC_ENV', incomingEnv: 'payments', defaultEnv: 'default', claudeEnvironment: 'my-app [local]', session: SESSION },
     );
     assert.equal(record.warnings?.length, 1);
-    update({ environment: environmentFields(activate(all, {}, chooseEnvironment(all, {}, { session: 'payments' }))) });
-    for (let i = 0; i < 100 && (await read()).chosenBy !== 'session'; i++) await new Promise((r) => setTimeout(r, 10));
+    // The update's promise settles once the record is written: no polling, which a slow runner could outlast.
+    await update({ environment: environmentFields(activate(all, {}, chooseEnvironment(all, {}, { session: 'payments' }))) });
     record = await read();
+    assert.equal(record.chosenBy, 'session');
     assert.equal(record.environment, 'payments');
     assert.equal(record.incomingEnv, undefined, 'fields of the earlier choice are dropped');
     assert.equal(record.warnings, undefined);
