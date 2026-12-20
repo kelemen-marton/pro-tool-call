@@ -1,6 +1,6 @@
 # Design note: keeping some connectors, blocking relayed plugin servers, gating plugins per environment
 
-Status: sections 1 and 2 implemented in the next release; section 3 proposed.
+Status: sections 1 to 3 implemented in the next release; section 4 deferred.
 
 ## Problem
 
@@ -98,18 +98,21 @@ An environment gains a `plugins` selector, written like `select`:
 "web": { "extends": "base", "select": "...", "plugins": "frontend-design, typescript-lsp, !data" }
 ```
 
-`plugins` names installed plugins (`<plugin>` or `<plugin>@<marketplace>`), `tag:` and `!` as in `select`. Unset means
-"don't manage plugins" for that environment.
+`plugins` names installed plugins (`<plugin>` or `<plugin>@<marketplace>`), comma-separated, `!` to leave one out,
+after those of the environment it extends. Plugins have no tags, so there is no `tag:`. Unset means "don't manage
+plugins" for that environment. The installed plugins are those in Claude Code's registry and those synced from the
+account, which Claude Code names `<name>@synced` (tested: a project's `enabledPlugins` turns them off); its built-in
+plugins and the skills folder aren't managed.
 
 Only the client loads plugins, so the choice has to land in its settings. `ptc environments apply [<folder>]` writes
 `enabledPlugins` into the folder's `.claude/settings.local.json`: every installed plugin, `true` or `false`, plus
-Pro-Tool-Call's own plugin, always `true`. The profile stays the only place the user edits; the entries are generated
-output, recorded with a hash so a hand edit is reported, not silently overwritten. Like `environments use`, it shows
-the change, keeps a `.bak` and asks before writing; `--yes` skips the question.
+Pro-Tool-Call's own plugin, always `true`, keeping the file's other settings and other plugins' entries. The profile
+stays the only place the user edits; the entries are generated output. Like `environments use`, it shows each entry it
+changes (so a hand edit shows as a change back), keeps a `.bak` and asks before writing; `--yes` skips the question.
 
 Which environment applies is the one `environments which` resolves for that folder. Two Claude environments on one
-folder share its settings file, so they share one plugin set: `apply` warns when another Claude environment mapped to
-the same folder resolves to an environment with different `plugins`.
+folder share its settings file, so they share one plugin set. A warning for that case, when another Claude environment
+mapped to the same folder resolves to an environment with different `plugins`, is left for later.
 
 The SessionStart hook and `environments which` compare the folder's `enabledPlugins` with the environment and say so
 when they differ, for example after a session override or a profile edit, with the command to run and

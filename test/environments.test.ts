@@ -65,12 +65,12 @@ describe('environments: extends', () => {
     assert.deepEqual(activate(all, { PTC_ENV: 'inbox' }).profiles.integrations.get('files')!.localRun!.args, ['-y', 'server-fs', '/inbox']);
   });
 
-  it('refuses an unknown parent, all, a loop and an object with neither select nor extends', () => {
+  it('refuses an unknown parent, all, a loop and an object with none of select, extends and plugins', () => {
     assert.throws(() => profiles({ irt: { extends: 'dev', select: 'mon' } }), /environment irt extends dev, which the profile doesn't define/);
     assert.throws(() => profiles({ irt: { extends: 'all' } }), /extends "all", which is not an environment/);
     assert.throws(() => profiles({ a: { extends: 'b' }, b: { extends: 'a' } }), /extend each other in a loop: a -> b -> a/);
     assert.throws(() => profiles({ a: { extends: 'a' } }), /loop: a -> a/);
-    assert.throws(() => profiles({ a: { description: 'nothing' } }), /needs "select", "extends" or both/);
+    assert.throws(() => profiles({ a: { description: 'nothing' } }), /needs "select", "extends" or "plugins"/);
   });
 
   it('refuses a chain deeper than ten environments', () => {

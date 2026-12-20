@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultAppDir, environmentCheck } from './environment.mjs';
+import { pluginDrift } from './plugins.mjs';
 
 export const VARIABLE = 'ENABLE_CLAUDEAI_MCP_SERVERS';
 const MODES = ['hide', 'show', 'keep'];
@@ -93,12 +94,26 @@ const offer = (mode) =>
   `If they agree, run that command (with the Skill tool) before going on with their request. If they decline or don't answer, ` +
   `change nothing and leave the mode as it is; don't ask again in this session.`;
 
-/** Warnings about how this session's environment is chosen, as one line; empty when there are none. */
+/**
+ * Warnings about how this session's environment is chosen, and about the folder's plugins when the environment
+ * chooses them, as one line; empty when there are none.
+ */
 async function environmentWarnings(env, appDir) {
   const check = await environmentCheck(env, configDir(env), appDir).catch(() => undefined);
-  if (!check?.warnings.length) return '';
+  const warnings = [...(check?.warnings ?? [])];
+  const folder = env.CLAUDE_PROJECT_DIR;
+  if (check?.plugins !== undefined && folder) {
+    const drift = await pluginDrift(env, folder, check.plugins).catch(() => []);
+    if (drift.length) {
+      warnings.push(
+        `this folder's plugins differ from environment ${check.environment}'s (${drift.slice(0, 10).join(', ')}${drift.length > 10 ? ', …' : ''}): ` +
+          `"npx -y pro-tool-call environments apply" writes them into .claude/settings.local.json, then /reload-plugins`,
+      );
+    }
+  }
+  if (!warnings.length) return '';
   return (
-    `Pro-Tool-Call loads environment ${check.environment} (${check.chosenBy}), with warnings: ${check.warnings.join('; ')}. ` +
+    `Pro-Tool-Call loads environment ${check.environment} (${check.chosenBy}), with warnings: ${warnings.join('; ')}. ` +
     `/pro-tool-call:environment which shows how it is chosen.`
   );
 }
