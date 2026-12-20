@@ -71,7 +71,25 @@ export const cleanName = (value: unknown, max = 100): string | undefined =>
 async function writeRecord(file: string, record: RunRecord): Promise<void> {
   const temp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
   await writeFile(temp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-  await rename(temp, file);
+  try {
+    await renameRetrying(temp, file);
+  } catch (err) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Windows refuses to replace a file another process has open for a moment (EPERM, EACCES, EBUSY): try again. */
+export async function renameRetrying(from: string, to: string, attempts = 10, move: typeof rename = rename): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      return await move(from, to);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (i >= attempts || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err;
+      await new Promise((r) => setTimeout(r, 10 * i));
+    }
+  }
 }
 
 /**
