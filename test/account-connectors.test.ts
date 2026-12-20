@@ -145,9 +145,14 @@ describe('account connectors: refreshing', () => {
     const bin = join(dir, 'bin');
     await mkdir(bin);
     await writeFile(join(bin, 'claude'), '');
-    assert.equal(await findClaude({ PATH: `:.:relative:${bin}` }, 'linux'), join(bin, 'claude'));
-    assert.equal(await findClaude({ PATH: ':.:relative' }, 'linux'), undefined);
-    await writeFile(join(bin, 'claude.cmd'), '');
-    assert.match((await findClaude({ PATH: `.;${bin}`, PATHEXT: '.EXE;.CMD' }, 'win32')) ?? '', /claude\.cmd$/);
+    // Each platform's rules on its own paths: a Windows path holds a colon, which separates PATH entries elsewhere.
+    if (process.platform === 'win32') {
+      await writeFile(join(bin, 'claude.cmd'), '');
+      assert.match((await findClaude({ PATH: `.;relative;;${bin}`, PATHEXT: '.EXE;.CMD' }, 'win32')) ?? '', /claude\.cmd$/);
+      assert.equal(await findClaude({ PATH: '.;relative', PATHEXT: '.EXE;.CMD' }, 'win32'), undefined);
+    } else {
+      assert.equal(await findClaude({ PATH: `:.:relative:${bin}` }, 'linux'), join(bin, 'claude'));
+      assert.equal(await findClaude({ PATH: ':.:relative' }, 'linux'), undefined);
+    }
   });
 });

@@ -104,7 +104,8 @@ describe('environment plugins', () => {
     await environmentsCommand(['apply', '--env', 'web', '--yes'], deps());
     assert.equal(await readFile(victim, 'utf8'), 'untouched');
     assert.equal((await lstat(`${settings}.bak`)).isSymbolicLink(), false);
-    assert.equal((await stat(settings)).mode & 0o777, 0o600);
+    // Windows has no POSIX modes to keep.
+    if (process.platform !== 'win32') assert.equal((await stat(settings)).mode & 0o777, 0o600);
     // The settings file itself, or .claude, as a link: refused.
     await rm(settings);
     await symlink(victim, settings);
