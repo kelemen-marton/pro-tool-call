@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-20
+
 ### Added
 
 - `claude-connectors hide --keep-exceptions` (and `/pro-tool-call:connectors hide --keep-exceptions`) leaves on the claude.ai connectors listed in the profile's new top-level `keepConnectors`, for connectors Pro-Tool-Call can't relay, such as Claude Docs and Claude Data. In a terminal it denies the other connectors by name in Claude Code's `deniedMcpServers` instead of setting `ENABLE_CLAUDEAI_MCP_SERVERS`, records the entries it writes and removes exactly those on the next mode change; in the Code tab the command skips the kept connectors when switching. `hide --all` hides every connector, as before; a `hide` without either keeps the last scope. `status` and the plugin's start-up message name the kept connectors and any connected since the last `hide`. See `docs/design/keep-connectors-and-plugin-gating.md`.
@@ -23,6 +25,7 @@ All notable changes to this project are documented here. The format follows
 - `hide --keep-exceptions` checks before changing the settings that every deny entry it writes can be recorded, so each can be taken back later.
 - The account's connectors are listed by one process at a time (a lock in the config folder), an empty listing is recorded too, servers reload only when the connectors themselves change, and the background listing no longer keeps a finished server running. It runs only where Claude Code is set up, never from a server that `claude mcp list` started, and finds `claude` in PATH's absolute folders only (`claude.cmd` on Windows).
 - The SessionStart hook skips settings files that aren't regular files or are larger than 64 MiB.
+- On Windows, a server's run record (read by `overview` and `environments which`) could keep an earlier environment: replacing it failed while another process had it open, and the failure was dropped. It is now tried again briefly.
 
 ## [0.14.0] - 2026-12-19
 

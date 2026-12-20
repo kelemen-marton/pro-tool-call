@@ -1,6 +1,6 @@
 # Design note: keeping some connectors, blocking relayed plugin servers, gating plugins per environment
 
-Status: sections 1 to 3 implemented in the next release; section 4 deferred.
+Status: sections 1 to 3 implemented in 0.15.0; section 4 deferred.
 
 ## Problem
 
