@@ -11,6 +11,8 @@ import {
   discoverAuthServer,
   isExpired,
   protectedResourceMetadataUrl,
+  protectedResourceMetadataUrls,
+  resourceMetadataFromChallenge,
   startCallbackServer,
   toTokenSet,
   type AuthServer,
@@ -169,6 +171,109 @@ describe('discoverAuthServer', () => {
       ),
       /Authorization server must use https/,
     );
+  });
+});
+
+describe('protected-resource metadata discovery', () => {
+  const endpoint = 'https://mcp.example/mcp';
+  const as = {
+    'https://as.example/.well-known/oauth-authorization-server': {
+      issuer: 'https://as.example',
+      authorization_endpoint: 'https://as.example/authorize',
+      token_endpoint: 'https://as.example/token',
+      registration_endpoint: 'https://as.example/register',
+    },
+  };
+
+  /** Like fakeFetch, but the endpoint answers 401 with the given challenge; records each URL asked for. */
+  function challengingFetch(challenge: string | undefined, routes: Record<string, unknown>, seen: string[] = []): typeof fetch {
+    return (async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      seen.push(url);
+      if (url === endpoint) {
+        return new Response('unauthorized', { status: 401, headers: challenge ? { 'www-authenticate': challenge } : {} });
+      }
+      return url in routes ? Response.json(routes[url]) : new Response('not found', { status: 404 });
+    }) as typeof fetch;
+  }
+
+  it('reads resource_metadata from a WWW-Authenticate challenge', () => {
+    assert.equal(
+      resourceMetadataFromChallenge('Bearer resource_metadata="https://mcp.example/.well-known/oauth-protected-resource"'),
+      'https://mcp.example/.well-known/oauth-protected-resource',
+    );
+    assert.equal(
+      resourceMetadataFromChallenge('Bearer realm="x", error="invalid_token", resource_metadata=https://mcp.example/prm'),
+      'https://mcp.example/prm',
+    );
+    assert.equal(resourceMetadataFromChallenge('Bearer realm="OAuth", error="invalid_token"'), undefined);
+    assert.equal(resourceMetadataFromChallenge(null), undefined);
+  });
+
+  it('lists the challenge URL, then the path-suffixed, then the root well-known URL', () => {
+    assert.deepEqual(protectedResourceMetadataUrls(endpoint, 'https://mcp.example/prm'), [
+      'https://mcp.example/prm',
+      'https://mcp.example/.well-known/oauth-protected-resource/mcp',
+      'https://mcp.example/.well-known/oauth-protected-resource',
+    ]);
+    assert.deepEqual(protectedResourceMetadataUrls('https://mcp.example/'), ['https://mcp.example/.well-known/oauth-protected-resource']);
+  });
+
+  it('uses the resource_metadata URL from the endpoint\'s 401 first', async () => {
+    const seen: string[] = [];
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [] },
+      challengingFetch('Bearer resource_metadata="https://mcp.example/meta/prm"', {
+        'https://mcp.example/meta/prm': { resource: 'https://mcp.example', authorization_servers: ['https://as.example'] },
+        // Present but must not be consulted: the challenge wins.
+        'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: 'https://mcp.example', authorization_servers: ['https://wrong.example'] },
+        ...as,
+      }, seen),
+    );
+    assert.equal(found.issuer, 'https://as.example');
+    assert.equal(found.resource, 'https://mcp.example');
+    assert.ok(!seen.includes('https://mcp.example/.well-known/oauth-protected-resource/mcp'));
+  });
+
+  it('ignores a cross-origin resource_metadata URL and falls back to the path-suffixed URL', async () => {
+    const seen: string[] = [];
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [] },
+      challengingFetch('Bearer resource_metadata="https://evil.example/prm"', {
+        'https://evil.example/prm': { resource: 'https://mcp.example', authorization_servers: ['https://evil.example'] },
+        'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: 'https://mcp.example', authorization_servers: ['https://as.example'] },
+        ...as,
+      }, seen),
+    );
+    assert.equal(found.issuer, 'https://as.example');
+    assert.ok(!seen.includes('https://evil.example/prm'));
+  });
+
+  it('uses the path-suffixed URL when the 401 names no metadata', async () => {
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [] },
+      challengingFetch('Bearer realm="OAuth"', {
+        'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: 'https://mcp.example', authorization_servers: ['https://as.example'] },
+        ...as,
+      }),
+    );
+    assert.equal(found.authorizationEndpoint, 'https://as.example/authorize');
+  });
+
+  it('falls back to the root well-known URL when the path-suffixed one is missing', async () => {
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [] },
+      challengingFetch(undefined, {
+        'https://mcp.example/.well-known/oauth-protected-resource': { resource: 'https://mcp.example', authorization_servers: ['https://as.example'] },
+        ...as,
+      }),
+    );
+    assert.equal(found.tokenEndpoint, 'https://as.example/token');
+    assert.equal(found.registrationEndpoint, 'https://as.example/register');
   });
 });
 

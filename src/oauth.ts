@@ -50,6 +50,69 @@ export function protectedResourceMetadataUrl(resource: string): string {
   return `${url.origin}/.well-known/oauth-protected-resource${trimPath(url)}`;
 }
 
+/**
+ * Where to look for protected-resource metadata, in the MCP authorization
+ * spec's order: the RFC 9728 path-suffixed well-known URL, then the one at the
+ * origin root. A `resource_metadata` URL from a 401 goes before both.
+ */
+export function protectedResourceMetadataUrls(resource: string, fromChallenge?: string): string[] {
+  const url = new URL(resource);
+  const urls = [protectedResourceMetadataUrl(resource), `${url.origin}/.well-known/oauth-protected-resource`];
+  return [...new Set(fromChallenge ? [fromChallenge, ...urls] : urls)];
+}
+
+/** RFC 9728 §5.1: the `resource_metadata` parameter of a `WWW-Authenticate` challenge. */
+export function resourceMetadataFromChallenge(header: string | null | undefined): string | undefined {
+  const match = header?.match(/(?:^|[\s,])resource_metadata\s*=\s*(?:"([^"]*)"|([^\s,]+))/i);
+  return match ? (match[1] ?? match[2]) : undefined;
+}
+
+const DEFAULT_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * Asks the endpoint itself, unauthenticated, where its metadata is: the MCP
+ * authorization spec has clients read `resource_metadata` from the 401's
+ * `WWW-Authenticate` header first. Discovery runs before the first call, so
+ * this is a GET of our own (no body, nothing to replay; redirects not
+ * followed). Any failure just means the well-known URLs are tried.
+ *
+ * Only a URL on the endpoint's own origin is taken. The metadata names the
+ * authorization server we send the user to, and a 401 is unauthenticated
+ * input: a cross-origin URL would let whoever can shape that response (a
+ * proxy, a shared host) point sign-in elsewhere. Same-origin keeps the trust
+ * we already place in the well-known URLs on that origin.
+ */
+async function challengedMetadataUrl(endpointUrl: string, fetchFn: FetchFn): Promise<string | undefined> {
+  let header: string | null;
+  try {
+    const res = await fetchFn(endpointUrl, {
+      headers: { accept: 'application/json, text/event-stream' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(DEFAULT_PROBE_TIMEOUT_MS),
+    });
+    await res.body?.cancel().catch(() => undefined);
+    if (res.status !== 401) return undefined;
+    header = res.headers.get('www-authenticate');
+  } catch (err) {
+    log(`Discovery: ${endpointUrl} did not answer an unauthenticated request (${errorMessage(err)})`);
+    return undefined;
+  }
+  const raw = resourceMetadataFromChallenge(header);
+  if (!raw) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw, endpointUrl);
+  } catch {
+    log(`Discovery: ignoring malformed resource_metadata ${JSON.stringify(raw)}`);
+    return undefined;
+  }
+  if (url.origin !== new URL(endpointUrl).origin) {
+    log(`Discovery: ignoring resource_metadata ${url.href}, which is not on ${new URL(endpointUrl).origin}`);
+    return undefined;
+  }
+  return url.href;
+}
+
 /** RFC 8414 §3.1 location first, then the "appended" and OIDC variants some servers use instead. */
 export function authServerMetadataUrls(issuer: string): string[] {
   const url = new URL(issuer);
@@ -130,7 +193,8 @@ export async function discoverAuthServer(
   fetchFn: FetchFn = fetch,
   scopeOverride?: string[],
 ): Promise<AuthServer> {
-  const prm = await firstJson<ProtectedResourceMetadata>([protectedResourceMetadataUrl(endpointUrl)], fetchFn);
+  const challenged = await challengedMetadataUrl(endpointUrl, fetchFn);
+  const prm = await firstJson<ProtectedResourceMetadata>(protectedResourceMetadataUrls(endpointUrl, challenged), fetchFn);
   if (prm?.resource && !resourceCovers(prm.resource, endpointUrl)) {
     throw new Error(`Protected-resource metadata is for ${prm.resource}, not ${endpointUrl}`);
   }
