@@ -186,13 +186,36 @@ function withLocalRuns(profiles: Profiles, picks: Map<string, string[]>, environ
   return { profiles: { ...profiles, integrations: agents }, errors };
 }
 
-/** Every environment's problems with local servers, so a profile with them is refused when it is loaded. */
+/**
+ * Sets each active integration's default site to the environment's (`defaultSites`, see profiles.ts), where the
+ * environment selects that site. An inherited entry for a site it doesn't select is left out, so the integration's own
+ * default applies; its own entry must name a site it selects (an error otherwise).
+ */
+function withDefaultSites(profiles: Profiles, environment: string): { profiles: Profiles; errors: string[] } {
+  const errors: string[] = [];
+  const chosen = profiles.environmentDefaultSites?.[environment];
+  if (!chosen) return { profiles, errors };
+  const own = profiles.environmentOwnDefaultSites?.[environment] ?? {};
+  const agents = new Map(profiles.integrations);
+  for (const [agent, site] of Object.entries(chosen)) {
+    const profile = agents.get(agent);
+    if (!profile?.sites.includes(site)) {
+      if (Object.hasOwn(own, agent)) errors.push(`its defaultSites.${agent} is ${site}, which it doesn't select`);
+      continue;
+    }
+    agents.set(agent, { ...profile, defaultSite: site, defaultSiteFrom: environment });
+  }
+  return { profiles: { ...profiles, integrations: agents }, errors };
+}
+
+/** Every environment's problems with local servers and default sites, so a profile with them is refused when it is loaded. */
 export function checkEnvironments(profiles: Profiles, source = 'profiles'): void {
   const memo = new Map<string, Selected>();
   for (const name of Object.keys(profiles.environments ?? {})) {
     const { selection, picks, errors } = selectEnvironment(profiles, name, memo);
     const resolved = withLocalRuns(narrow(profiles, selection), picks, name);
-    const all = [...errors, ...resolved.errors];
+    const defaults = withDefaultSites(resolved.profiles, name);
+    const all = [...errors, ...resolved.errors, ...defaults.errors];
     if (all.length) throw new Error(`Invalid ${source}: environment ${name}: ${all.join('; ')}`);
   }
 }
@@ -372,7 +395,8 @@ function activateEnvironment(profiles: Profiles, environment: string, how: Pick<
   const problems = [...errors, ...resolved.errors];
   // Fail closed: running some other setup of a local server than the one meant could expose the wrong folders.
   if (problems.length) return none(profiles, `environment ${environment} can't be loaded: ${problems.join('; ')}`, warnings);
-  return { profiles: resolved.profiles, environment, ...how, warnings };
+  // A default site that doesn't fit is refused with the profile (checkEnvironments); here it is only left out.
+  return { profiles: withDefaultSites(resolved.profiles, environment).profiles, environment, ...how, warnings };
 }
 
 /** The line for the server instructions: which environment is active, and the others by name. */
@@ -415,8 +439,18 @@ export function describeEnvironments(profiles: Profiles): string | undefined {
       : selectors || '(nothing)';
     lines.push(`- ${name}${description ? `: ${description}` : ''}`);
     lines.push(`  ${parents ? `extends ${parents.join(', ')}; ` : ''}selects: ${selects}`);
+    const defaults = describeDefaultSites(profiles, name);
+    if (defaults) lines.push(`  default sites: ${defaults}`);
   }
   return lines.join('\n');
+}
+
+/** An environment's default sites, `integration: site`, marking those it inherits; undefined when it sets none. */
+export function describeDefaultSites(profiles: Profiles, environment: string): string | undefined {
+  const chosen = Object.entries(profiles.environmentDefaultSites?.[environment] ?? {});
+  if (!chosen.length) return undefined;
+  const own = profiles.environmentOwnDefaultSites?.[environment] ?? {};
+  return chosen.map(([agent, site]) => `${agent}: ${site}${Object.hasOwn(own, agent) ? '' : ' (inherited)'}`).join(', ');
 }
 
 /** Each local server's command line in each environment that runs it, for `agents` on the command line. */

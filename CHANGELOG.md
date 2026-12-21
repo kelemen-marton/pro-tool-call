@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An environment's new `defaultSites` (`{ "<integration>": "<site>" }`) replaces a plain-mode integration's `defaultSite` while that environment is loaded, for calls without `bridge_site`. Each site must be one of the integration's sites and selected by the environment; the profile is refused otherwise. It is inherited through `extends`, the environment's own entry winning; with several parents, the first in `extends` order that sets one wins. An inherited entry for a site the environment leaves out is dropped. The server instructions and `list_agents` name the default site and the environment that set it (the instructions now name the default for hostname sites too); `ptc integrations`, `ptc environments` and `environments which` list each environment's default sites.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

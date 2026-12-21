@@ -29,6 +29,7 @@ import {
   SITES_ARG,
   toolCacheFile,
 } from '../src/plain.ts';
+import { activate } from '../src/activation.ts';
 import { parseProfiles, type Integration, type Profiles } from '../src/profiles.ts';
 import { createServer } from '../src/server.ts';
 import { startMcpToolsAgent, TOOL_PREFIX, TOOL_SUFFIX, type McpToolsAgent } from './fixtures/mcp-tools-agent.ts';
@@ -459,6 +460,19 @@ describe('plain MCP mode: end to end', () => {
 
       await call('kb__stats', { [SITE_ARG]: 'south.example.com' });
       assert.deepEqual(agent.calls.at(-1), { tool: 'stats', args: { path: '/mcp/south.example.com' } });
+    });
+
+    it("sends calls that name no site to the environment's default site, and says which environment set it", async () => {
+      const environments = { work: { select: 'kb', defaultSites: { kb: 'south.example.com' } } };
+      await open(profile(), { prepare: async () => activate(parseProfiles({ agents: profile(), environments }), { PTC_ENV: 'work' }).profiles });
+      assert.match(client.getInstructions() ?? '', /Sites: north\.example\.com, south\.example\.com\. Default site: south\.example\.com \(set by environment work\)\./);
+      await call('kb__connect', { [SITE_ARG]: 'north.example.com' });
+      await call('kb__connect', { [SITE_ARG]: 'south.example.com' });
+      const stats = await call('kb__stats');
+      assert.equal(stats.result.isError, undefined, stats.text);
+      assert.deepEqual(agent.calls.at(-1), { tool: 'stats', args: { path: '/mcp/south.example.com' } });
+      assert.match(stats.text, /^site: https:\/\/south\.example\.com \(the default site; pass bridge_site for another\)$/m);
+      assert.match((await call('list_agents')).text, /default site: south\.example\.com \(set by environment work\)/);
     });
 
     it('reaches a per-site MCP URL from mcpTools too', async () => {

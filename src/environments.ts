@@ -15,6 +15,7 @@ import {
   claudeEnvironmentProblems,
   DEFAULT_ENVIRONMENT,
   describeChoice,
+  describeDefaultSites,
   describeEnvironments,
   type Choice,
   type ChoiceInputs,
@@ -291,6 +292,12 @@ async function apply(flags: Parsed, deps: EnvironmentsDeps, env: NodeJS.ProcessE
   return lines.join('\n');
 }
 
+/** The loaded environment's default sites, where it sets any. */
+function defaultSitesLine(profiles: Profiles, environment: string | undefined): string[] {
+  const defaults = environment && environment !== ALL_ENVIRONMENT ? describeDefaultSites(profiles, environment) : undefined;
+  return defaults ? [`Default sites (over the integrations' own): ${defaults}.`] : [];
+}
+
 function describeResolution({ session, choice, servers, claudeNote }: Resolution, profiles: Profiles): string {
   const mark = (step: Choice['chosenBy']): string => (choice.chosenBy === step ? '  <- chosen' : '');
   const entry = choice.claudeEnvironment && profiles.claudeEnvironments ? profiles.claudeEnvironments[choice.claudeEnvironment] : undefined;
@@ -307,6 +314,7 @@ function describeResolution({ session, choice, servers, claudeNote }: Resolution
     `5. The profile's default environment: ${hasDefault ? DEFAULT_ENVIRONMENT : 'none'}${mark('default')}`,
     `6. Everything${mark('all')}`,
     `Loads: ${choice.requested ?? (hasDefault ? DEFAULT_ENVIRONMENT : 'every integration')}, from ${describeChoice(choice)}.`,
+    ...defaultSitesLine(profiles, loaded(choice, profiles)),
     ...choice.warnings.map((w) => `Warning: ${w}.`),
     ...servers.flatMap((r) => (r.warnings ?? []).filter((w) => !choice.warnings.includes(w)).map((w) => `Warning (running server): ${w}.`)),
   ];
