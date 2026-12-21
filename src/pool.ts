@@ -69,9 +69,13 @@ export class ConnectionPool {
   readonly workspaceFolder: WorkspaceFolder = async () => [...this.#claims.values()].at(-1)?.workspaceFolder?.();
 }
 
-/** Identifies what an integration's connections are made from: the same signature, the same connections. */
+/**
+ * Identifies what an integration's connections are made from: the same signature, the same connections. The default
+ * site is left out: it only picks among connections, so another one (an environment's `defaultSites`) keeps them.
+ */
 export function integrationSignature(profile: Integration, config: Config): string {
-  const json = JSON.stringify([profile, config], (_key, value: unknown) => {
+  const { defaultSite: _site, defaultSiteFrom: _from, ...made } = profile;
+  const json = JSON.stringify([made, config], (_key, value: unknown) => {
     if (value instanceof Map) return { map: [...value] };
     if (value instanceof Set) return { set: [...value] };
     if (value instanceof RegExp) return { regexp: String(value) };

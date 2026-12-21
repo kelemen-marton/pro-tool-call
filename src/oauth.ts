@@ -74,7 +74,7 @@ const DEFAULT_PROBE_TIMEOUT_MS = 10_000;
  * authorization spec has clients read `resource_metadata` from the 401's
  * `WWW-Authenticate` header first. Discovery runs before the first call, so
  * this is a GET of our own (no body, nothing to replay; redirects not
- * followed). Any failure just means the well-known URLs are tried.
+ * followed). Any failure just means the well-known URLs are used.
  *
  * Only a URL on the endpoint's own origin is taken. The metadata names the
  * authorization server we send the user to, and a 401 is unauthenticated
@@ -172,13 +172,44 @@ export interface AuthServer {
   scopes: string[];
 }
 
+async function tryJson<T>(url: string, fetchFn: FetchFn, options?: { redirect?: 'error' }): Promise<T | undefined> {
+  try {
+    return await getJson<T>(url, fetchFn, options);
+  } catch (err) {
+    log(`Discovery: ${url} unavailable (${errorMessage(err)})`);
+    return undefined;
+  }
+}
+
 async function firstJson<T>(urls: string[], fetchFn: FetchFn): Promise<T | undefined> {
   for (const url of urls) {
-    try {
-      return await getJson<T>(url, fetchFn);
-    } catch (err) {
-      log(`Discovery: ${url} unavailable (${errorMessage(err)})`);
-    }
+    const json = await tryJson<T>(url, fetchFn);
+    if (json) return json;
+  }
+  return undefined;
+}
+
+/**
+ * The endpoint's protected-resource metadata, from the first of `protectedResourceMetadataUrls` that has it.
+ *
+ * The path-suffixed URL is for this very endpoint, so a document there for another resource is an error. One at the
+ * URL the 401 named, or at the origin's root (which services on one host share), is passed over instead (RFC 9728
+ * §3.3: it must not be used). The 401 is asked for alongside the path-suffixed URL, which most servers have.
+ */
+async function protectedResourceMetadata(endpointUrl: string, fetchFn: FetchFn): Promise<ProtectedResourceMetadata | undefined> {
+  const suffixed = protectedResourceMetadataUrl(endpointUrl);
+  const suffixedMetadata = tryJson<ProtectedResourceMetadata>(suffixed, fetchFn);
+  const challenged = await challengedMetadataUrl(endpointUrl, fetchFn);
+  for (const url of protectedResourceMetadataUrls(endpointUrl, challenged)) {
+    // A redirect from the URL the 401 named could leave the origin it was just checked to be on.
+    const metadata = await (url === suffixed
+      ? suffixedMetadata
+      : tryJson<ProtectedResourceMetadata>(url, fetchFn, url === challenged ? { redirect: 'error' } : undefined));
+    if (!metadata) continue;
+    if (!metadata.resource || resourceCovers(metadata.resource, endpointUrl)) return metadata;
+    const problem = `Protected-resource metadata is for ${metadata.resource}, not ${endpointUrl}`;
+    if (url === suffixed) throw new Error(problem);
+    log(`Discovery: ignoring ${url}: ${problem}`);
   }
   return undefined;
 }
@@ -193,11 +224,7 @@ export async function discoverAuthServer(
   fetchFn: FetchFn = fetch,
   scopeOverride?: string[],
 ): Promise<AuthServer> {
-  const challenged = await challengedMetadataUrl(endpointUrl, fetchFn);
-  const prm = await firstJson<ProtectedResourceMetadata>(protectedResourceMetadataUrls(endpointUrl, challenged), fetchFn);
-  if (prm?.resource && !resourceCovers(prm.resource, endpointUrl)) {
-    throw new Error(`Protected-resource metadata is for ${prm.resource}, not ${endpointUrl}`);
-  }
+  const prm = await protectedResourceMetadata(endpointUrl, fetchFn);
   const issuer = prm?.authorization_servers?.[0];
   if (issuer) {
     assertSecureUrl(issuer, 'Authorization server');

@@ -167,4 +167,13 @@ describe('connection pool', () => {
     assert.notEqual(integrationSignature(read('https://other.example.com/mcp'), config), same);
     assert.notEqual(integrationSignature(read('https://mcp.example.com/mcp'), { ...config, requestTimeoutMs: config.requestTimeoutMs + 1 }), same);
   });
+
+  it("keeps an integration's signature when only its default site changes", () => {
+    const profile = parseProfiles({
+      agents: { mon: { mcpMode: 'plain', mcpTools: { url: 'https://mcp.example.com/mcp' }, auth: { type: 'none' }, sites: ['a.example.com', 'b.example.com'] } },
+    }).integrations.get('mon')!;
+    const same = integrationSignature(profile, config);
+    assert.equal(integrationSignature({ ...profile, defaultSite: 'b.example.com', defaultSiteFrom: 'work' }, config), same);
+    assert.notEqual(integrationSignature({ ...profile, sites: ['a.example.com'] }, config), same);
+  });
 });
