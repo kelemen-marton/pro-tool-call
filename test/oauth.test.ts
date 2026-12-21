@@ -233,7 +233,8 @@ describe('protected-resource metadata discovery', () => {
     );
     assert.equal(found.issuer, 'https://as.example');
     assert.equal(found.resource, 'https://mcp.example');
-    assert.ok(!seen.includes('https://mcp.example/.well-known/oauth-protected-resource/mcp'));
+    // Exactly these requests: the path-suffixed URL is never asked for.
+    assert.deepEqual(seen, [endpoint, 'https://mcp.example/meta/prm', 'https://as.example/.well-known/oauth-authorization-server']);
   });
 
   it('ignores a cross-origin resource_metadata URL and falls back to the path-suffixed URL', async () => {
@@ -248,7 +249,12 @@ describe('protected-resource metadata discovery', () => {
       }, seen),
     );
     assert.equal(found.issuer, 'https://as.example');
-    assert.ok(!seen.includes('https://evil.example/prm'));
+    // Exactly these requests: nothing goes to the other origin.
+    assert.deepEqual(seen, [
+      endpoint,
+      'https://mcp.example/.well-known/oauth-protected-resource/mcp',
+      'https://as.example/.well-known/oauth-authorization-server',
+    ]);
   });
 
   it('uses the path-suffixed URL when the 401 names no metadata', async () => {
