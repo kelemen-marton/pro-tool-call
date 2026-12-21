@@ -109,6 +109,9 @@ async function skillLine(profile: Integration, cards: CardSource | undefined): P
   }
 }
 
+/** The site for calls that name none, and the environment that chose it when one did. */
+export const describeDefaultSite = (p: Integration): string => `${p.defaultSite}${p.defaultSiteFrom ? ` (set by environment ${p.defaultSiteFrom})` : ''}`;
+
 /** The agents, their skills, sites and sign-ins, for list_agents. */
 export async function describeSignIns(config: Config, profiles: Profiles, cards?: CardSource): Promise<string> {
   await addSavedSites(config, profiles);
@@ -124,6 +127,7 @@ export async function describeSignIns(config: Config, profiles: Profiles, cards?
       lines.push(`  local server: ${describeRun(p.localRun)}${p.localRun.instance ? ` (instance ${p.localRun.instance})` : ''}`);
       continue;
     }
+    if (p.defaultSite) lines.push(`  default site: ${describeDefaultSite(p)}`);
     if (p.auth.type !== 'oauth') {
       lines.push(`  auth: ${p.auth.type === 'header' ? 'API key' : 'none'}; no sign-in needed${p.sites.length ? `; sites: ${p.sites.join(', ')}` : ''}`);
       continue;
@@ -153,10 +157,11 @@ export function serverInstructions(profiles: Profiles, { activationNote, standby
   const anySites = [...a2aProfiles.integrations.values()].some((p) => p.sites.length > 0);
   const plainList = plainProfiles
     .map((p) => {
+      const fallback = p.defaultSite ? ` Default site: ${describeDefaultSite(p)}.` : '';
       const sites = p.namedSites
-        ? ` Sites: ${p.sites.map((s) => describeSiteFacets(p, s)).join('; ')}.${p.defaultSite ? ` Default site: ${p.defaultSite}.` : ''}`
+        ? ` Sites: ${p.sites.map((s) => describeSiteFacets(p, s)).join('; ')}.${fallback}`
         : p.sites.length
-          ? ` Sites: ${p.sites.join(', ')}.`
+          ? ` Sites: ${p.sites.join(', ')}.${fallback}`
           : '';
       const local = p.local ? ' A local server, started by Pro-Tool-Call.' : '';
       return `- ${p.name}: ${sentence(p.description ?? 'MCP agent')}${sites}${local} Its own tools are named ${prefixOf(p)}__<tool>.`;

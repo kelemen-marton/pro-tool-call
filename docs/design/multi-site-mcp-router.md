@@ -84,7 +84,7 @@ The bridge never sees the user's prompt; only the model does. So routing happens
 - The bridge accepts a label or an alias, and maps an alias to its label before forwarding. The schema lists labels only, to keep it short.
 - With one active site, there is no `bridge_site` argument, as today.
 - When a call names no site:
-  1. with `defaultSite` active, the call goes there, and the result says so;
+  1. with `defaultSite` active, the call goes there, and the result says so. The loaded environment's `defaultSites` entry for the integration, its own or inherited through `extends` (the first parent in `extends` order wins), replaces the integration's `defaultSite` when the environment selects that site;
   2. otherwise the user is asked, as today.
 - A failed call is never retried on another site. Sites can differ in data residency, so the user or model must choose any other site explicitly.
 

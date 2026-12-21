@@ -382,6 +382,15 @@ describe('environment overrides: the CLI', () => {
     assert.match(list, /Warning: claudeEnvironments entry "old \[local\]" matches no saved Claude Desktop environment/);
   });
 
+  it("shows the loaded environment's default sites in which and list", async () => {
+    const sites = { ...agents, mon: { ...agents.mon, mcpTools: { url: 'https://{site}/mcp' }, url: undefined, sites: ['a.example.com', 'b.example.com'], defaultSite: 'a.example.com' } };
+    const withSites = { ...environments, observability: { select: 'mon', defaultSites: { mon: 'b.example.com' } }, child: { extends: 'observability' } };
+    await writeFile(file, JSON.stringify({ integrations: sites, environments: withSites }), { mode: 0o600 });
+    assert.match(await environmentsCommand(['which'], deps({ PTC_ENV: 'child' })), /Loads: child, from PTC_ENV\.\nDefault sites \(over the integrations' own\): mon: b\.example\.com \(inherited\)\./);
+    assert.doesNotMatch(await environmentsCommand(['which'], deps({ PTC_ENV: 'payments' })), /Default sites/);
+    assert.match(await environmentsCommand(['list'], deps({})), /- observability\n {2}selects: mon\n {2}default sites: mon: b\.example\.com\n/);
+  });
+
   it('knows the session only from a valid id', () => {
     assert.equal(sessionOf({ CLAUDE_CODE_HOST_SESSION_ID: SESSION }), SESSION);
     assert.equal(sessionOf({ CLAUDE_CODE_HOST_SESSION_ID: '../x' }), undefined);

@@ -713,7 +713,7 @@ When the same MCP server runs as several instances (stage and production, or one
 - **Labels** (`stage`, `prod-us`) are 1-32 lowercase letters, digits and `-`. They are what `bridge_site` takes and what the user is asked to choose from, never URLs, so a tool argument can't send credentials anywhere new.
 - **`url`** is the site's MCP server (HTTPS, or http on loopback). A site without one uses the integration's own server (`mcpTools.url`, `url` or `cardUrl`), which then must not be per site (`{site}`).
 - **Facets:** `description` (up to 200 characters), `aliases` and `tags`, compared case-insensitively. `bridge_site` lists each site with its facets, and accepts an alias as well as a label. An alias may not repeat another site's label or alias.
-- **`defaultSite`** (a label or alias) takes calls that name no site, and the result says so. Without it, the user is asked.
+- **`defaultSite`** (a label or alias) takes calls that name no site, and the result says so. Without it, the user is asked. An environment can choose another one with `defaultSites` (see [Environments](#environments-which-integrations-load-where)).
 - **`auth`** per site overrides the integration's, for instances with their own client registration or API key. Each site has its own sign-in, stored as `<integration>@<label>.json`.
 - **`instructions`** (up to 500 characters) is your own note, added to Pro-Tool-Call's server instructions.
   **`replacesConnectors`** (up to 20 names; `[]` for none) names the claude.ai connectors, or Claude Code and Claude
@@ -863,6 +863,20 @@ An environment can also be an object with `select`, `plugins` (see [Plugins per 
   "spikes": { "description": "Experiments: everything of the others", "extends": ["irt", "web"] }
 }
 ```
+
+**Default sites per environment.** An environment's `defaultSites` names, per plain-mode integration, the site that takes calls without `bridge_site` while the environment is loaded, in place of the integration's own `defaultSite`. Each value is one of that integration's sites (a hostname, or a label or alias for named sites), and the environment must select that site; otherwise the profile is refused with an error naming the entry. Environments inherit `defaultSites` through `extends`, and their own entry for an integration wins. When several parents set one for the same integration, the first of them in `extends` order wins, each parent counting with what it inherits itself. An inherited entry for a site the environment leaves out (`"!kb:b.example.com"`) is dropped, and the integration's own `defaultSite` applies. `PTC_ENV=all`, and loading without environments, use the integrations' own default sites.
+
+```json
+"integrations": {
+  "kb": { "mcpMode": "plain", "mcpTools": { "url": "https://{site}/mcp" }, "sites": ["a.example.com", "b.example.com"], "defaultSite": "a.example.com" }
+},
+"environments": {
+  "app-dev": { "select": "kb" },
+  "client-b": { "extends": "app-dev", "defaultSites": { "kb": "b.example.com" } }
+}
+```
+
+The server instructions and `list_agents` name the default site and the environment that set it; `ptc integrations` and `ptc environments` list each environment's default sites (marking those it inherits), and `ptc environments which` names those of the environment it resolves.
 
 Sign-ins and cached tool lists belong to an integration and site, not to an environment: an integration or site selected by several environments, directly or through `extends`, uses the same sign-in in all of them. So define each service once, as one integration with all its sites, and let environments pick from it.
 

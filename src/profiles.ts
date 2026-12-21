@@ -481,6 +481,14 @@ const EnvironmentSchema = z.union([
        * comma-separated, `!` to leave one out; written by `environments apply`. Unset: plugins aren't managed.
        */
       plugins: z.string().max(2000).optional(),
+      /**
+       * Per plain-mode integration: the site (one of its sites) that takes calls naming none while this environment
+       * is loaded, instead of the integration's own `defaultSite`. Inherited through `extends`; its own entry wins.
+       */
+      defaultSites: z
+        .record(z.string(), z.string().trim().min(1).max(253))
+        .refine((r) => Object.keys(r).length <= 200, 'at most 200 entries')
+        .optional(),
     })
     .strict()
     .refine((e) => e.select !== undefined || e.extends !== undefined || e.plugins !== undefined, 'needs "select", "extends" or "plugins"'),
@@ -621,6 +629,8 @@ export interface Integration {
   tags: string[];
   /** The site (a member of `sites`) for calls that name none. */
   defaultSite?: string;
+  /** The environment whose `defaultSites` set `defaultSite`, when one did (set by activation). */
+  defaultSiteFrom?: string;
   /** The user's note for the server instructions. */
   instructions?: string;
   /** claude.ai connectors this integration takes over, by the name in Claude's + menu; empty for none, unset when not said. */
@@ -661,6 +671,12 @@ export interface Profiles {
   environmentBases?: Record<string, string[]>;
   /** Per environment that manages plugins: its `plugins` selector, after the ones it extends. */
   environmentPlugins?: Record<string, PluginSelector>;
+  /**
+   * Per environment that sets any: the default site per integration, its own entries over those it extends (see
+   * `resolveDefaultSites`). `environmentOwnDefaultSites` holds only those the environment sets itself.
+   */
+  environmentDefaultSites?: Record<string, Record<string, string>>;
+  environmentOwnDefaultSites?: Record<string, Record<string, string>>;
   /** The environment per Claude Desktop saved environment, by its name (`claudeEnvironments`). */
   claudeEnvironments?: Record<string, string>;
   /** Why the profile file's local servers were left out, when they were. */
@@ -1182,6 +1198,21 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     }
     (environmentInstances ??= {})[env] = instances;
   }
+  // Each environment's own default sites, checked against the integrations; then those it inherits (the graph is checked above).
+  const ownDefaultSites: Record<string, Record<string, string>> = {};
+  for (const [env, definition] of Object.entries(definitions)) {
+    if (typeof definition === 'string' || !definition.defaultSites) continue;
+    ownDefaultSites[env] = Object.fromEntries(
+      Object.entries(definition.defaultSites).map(([agent, given]) => [agent, environmentDefaultSite(source, env, agents, agent, given)]),
+    );
+  }
+  let environmentDefaultSites: Record<string, Record<string, string>> | undefined;
+  const memo = new Map<string, Record<string, string>>();
+  for (const env of Object.keys(definitions)) {
+    const sites = resolveDefaultSites(definitions, ownDefaultSites, env, memo);
+    if (Object.keys(sites).length) (environmentDefaultSites ??= {})[env] = sites;
+  }
+  const environmentOwnDefaultSites = Object.fromEntries(Object.entries(ownDefaultSites).filter(([, sites]) => Object.keys(sites).length));
   const { terminalClients, logPayloads, claudeEnvironments, keepConnectors } = parsed.data;
   return {
     defaultAgent,
@@ -1192,6 +1223,8 @@ export function parseProfiles(raw: unknown, source = 'profiles'): Profiles {
     ...(environmentParents ? { environmentParents } : {}),
     ...(environmentBases ? { environmentBases } : {}),
     ...(environmentPlugins ? { environmentPlugins } : {}),
+    ...(environmentDefaultSites ? { environmentDefaultSites } : {}),
+    ...(Object.keys(environmentOwnDefaultSites).length ? { environmentOwnDefaultSites } : {}),
     ...(claudeEnvironments && Object.keys(claudeEnvironments).length ? { claudeEnvironments } : {}),
     ...(terminalClients ? { terminalClients } : {}),
     ...(logPayloads !== undefined ? { logPayloads } : {}),
@@ -1291,6 +1324,42 @@ function resolveEnvironment(
     ...(instances ? { instances } : {}),
   };
   resolved.set(env, result);
+  return result;
+}
+
+/** One entry of an environment's `defaultSites`: the integration's site it names, or an error saying what is wrong. */
+function environmentDefaultSite(source: string, env: string, agents: Map<string, Integration>, agent: string, given: string): string {
+  const where = `Invalid ${source}: environment ${env} has defaultSites.${agent}`;
+  const profile = agents.get(agent);
+  if (!profile) throw new Error(`${where}, but there is no integration ${agent}`);
+  // A2A calls choose their site from the request or the conversation (server.ts), so a default would be ignored.
+  if (profile.mcpMode !== 'plain') throw new Error(`${where}, but a default site is used only with "mcpMode": "plain"`);
+  const site = findSite(profile, given);
+  if (!site) throw new Error(`${where} "${given.slice(0, 253)}", which is not one of its sites (${profile.sites.join(', ') || 'none'})`);
+  return site;
+}
+
+/**
+ * An environment's default sites: its own entries, over those of the environments it extends. When several parents
+ * set one for the same integration, the first of them in `extends` order wins (each parent with what it inherits).
+ */
+function resolveDefaultSites(
+  definitions: Record<string, EnvironmentInput>,
+  own: Record<string, Record<string, string>>,
+  env: string,
+  memo: Map<string, Record<string, string>>,
+): Record<string, string> {
+  const done = memo.get(env);
+  if (done) return done;
+  const definition = definitions[env]!;
+  const result: Record<string, string> = {};
+  if (typeof definition !== 'string') {
+    for (const parent of parentsOf(definition)) {
+      for (const [agent, site] of Object.entries(resolveDefaultSites(definitions, own, parent, memo))) if (!Object.hasOwn(result, agent)) result[agent] = site;
+    }
+  }
+  Object.assign(result, own[env]);
+  memo.set(env, result);
   return result;
 }
 
