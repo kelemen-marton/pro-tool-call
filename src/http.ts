@@ -129,10 +129,10 @@ async function readSignInJson<T>(res: Response, url: string): Promise<T> {
 export async function getJson<T>(
   url: string,
   fetchFn: FetchFn = fetch,
-  { redirect, retry = DEFAULT_RETRY }: { redirect?: 'error'; retry?: RetryPolicy } = {},
+  { redirect, retry = DEFAULT_RETRY, timeoutMs = DEFAULT_TIMEOUT_MS }: { redirect?: 'error'; retry?: RetryPolicy; timeoutMs?: number } = {},
 ): Promise<T> {
   assertSecureUrl(url, 'Metadata URL');
-  const signal = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeoutMs);
   // A GET is safe to repeat: retried on network errors, 429 and 502-504.
   const res = await withRetries(
     () => fetchFn(url, { headers: { accept: 'application/json' }, signal, ...(redirect ? { redirect } : {}) }),

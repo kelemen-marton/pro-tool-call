@@ -51,7 +51,7 @@ We recommend registering only Pro-Tool-Call with a client, rather than also addi
 
 Runtime dependencies: `@modelcontextprotocol/sdk` and `zod`. Everything else is hand-written on Node built-ins:
 - the A2A client: v0.3, v1.0 and the v1.1 release candidate, JSON-RPC, SSE streaming;
-- OAuth: RFC 9728/8414 discovery, dynamic client registration, PKCE, refresh.
+- OAuth: RFC 9728/8414 discovery, a published client identity (Client ID Metadata Document) or dynamic client registration, PKCE, refresh.
 
 ### What works where
 
@@ -443,7 +443,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `relay` | With `"mcpMode": "plain"`: `{ sampling, resources, prompts, apps, roots }`. `roots` passes the client's roots to a local server; `sampling` passes the sites' sampling requests on to the client; `resources` forwards the sites' resources and resource templates; `prompts` forwards their prompts; `apps` says where the tools' MCP Apps views go (a prototype): `"if-declared"` (the default) to clients that declare they render them, `"always"` also to clients that don't say except terminal clients (`terminalClients`), `"never"` nowhere; unset or `"if-declared"`, the user is asked once after signing in whether to make it `"always"`. The others are off by default. |
 | `forwardedContent` | With `"mcpMode": "plain"`: `{ mimeTypes }`, image, audio and file types forwarded in results besides the built-in list. Never `text/html` or `image/svg+xml`. |
 | `streaming` | Overrides the card's streaming capability. |
-| `auth` | Defaults to `{ "type": "oauth" }` (discovery + dynamic client registration). Options: `oauth` with optional `clientId`/`clientSecretEnv` (pre-registered client), `authorizationEndpoint` + `tokenEndpoint` (skips discovery), `scopes`, `issuer`, `resource`, `authorizeParams`, `redirectUri` (see [Callback URLs](#callback-urls)); `header` (`name` + `valueEnv`); `none`. |
+| `auth` | Defaults to `{ "type": "oauth" }` (discovery, then the published identity or dynamic client registration). Options: `oauth` with optional `clientId`/`clientSecretEnv` (pre-registered client), `clientRegistration` (see [Client identity](#client-identity)), `authorizationEndpoint` + `tokenEndpoint` (skips discovery), `scopes`, `issuer`, `resource`, `authorizeParams`, `redirectUri` (see [Callback URLs](#callback-urls)); `header` (`name` + `valueEnv`); `none`. |
 | `quirks.streamDeltasWithoutAppend` | For agents that stream text deltas with `append: false` while the artifact is still open. The A2A spec says such chunks replace the text, so without this flag only the last chunk would remain. The Rovo preset turns it on; it's off for every other profile unless set. When a stream looks like this but the flag is off, Pro-Tool-Call logs a hint and keeps following the spec. |
 | `forbiddenHint` | Advice appended to 403 errors. |
 | `description` | What the integration is for, shown to the model in the server instructions and tool descriptions. |
@@ -498,7 +498,7 @@ Patterns that often come with such agents:
 
 - **Per-site endpoints.** When each installation (site, tenant) of an agent has its own URL, the endpoint is a template: `{site}` is replaced with the site's hostname, and each site gets its own sign-in (`login <agent> --site <host>`). `{cloudId}` needs `"siteIdentity": "atlassian"`: it is filled from an Atlassian site's public `tenant_info`.
 - **Polling.** An agent whose platform returns one response per request can't stream; set `"streaming": false`. It should accept the message, return the task at once, and do the work in the background. Long tasks are followed with `get_agent_task` and `wait: true`, and survive restarts (see [Conversations](#conversations-and-task-lifecycle)).
-- **Pre-registered OAuth clients.** When the authorization server offers no dynamic client registration, set `auth.clientId`, the `authorizationEndpoint` and `tokenEndpoint`, `scopes`, any `authorizeParams` the provider requires, and `clientSecretEnv` for a confidential client. The secret is only sent to the configured `tokenEndpoint`.
+- **Pre-registered OAuth clients.** When the authorization server supports neither Client ID Metadata Documents nor dynamic client registration, set `auth.clientId`, the `authorizationEndpoint` and `tokenEndpoint`, `scopes`, any `authorizeParams` the provider requires, and `clientSecretEnv` for a confidential client. The secret is only sent to the configured `tokenEndpoint`.
 
 #### Example: a Forge app's REST API
 
@@ -539,7 +539,7 @@ An agent doesn't need an A2A JSON-RPC endpoint of its own. It can sit behind a r
 - **Results.** A tool returns its A2A object (v1.0 by default; `"version": "1.1"` for 1.1 objects) as JSON text or as `structuredContent`. A host's wrapping as `{"content": "<the object as a JSON string>"}` is unwrapped. Errors come back as a result, `{ "error": { "code": "TASK_NOT_FOUND", "message": "…" } }`: A2A's error names (`TASK_NOT_FOUND`, `TASK_NOT_CANCELABLE`, `UNSUPPORTED_OPERATION`, …) and JSON-RPC codes are treated like the matching JSON-RPC errors, so a task the agent no longer knows is marked lost in [saved conversations](#conversations-and-task-lifecycle). Other codes (an agent's own, such as `TASK_ENDED`) are shown as they are.
 - **Polling only.** A tool call is one request and one response, so there is no streaming (`streaming: true` is rejected with `mcpTools`) and no MCP task to wait on: the send tool should return the task at once and do the work in the background.
 - **Only text and ids reach the agent.** Tool arguments carry no `tenant`, `A2A-Extensions` header or data part, so [targets](#addressing-agents-behind-an-endpoint) fall back to their text instruction, typed skill input is sent as text, and `metadata` is sent only when the send tool declares a `metadata` argument (tools usually refuse unknown arguments). Pro-Tool-Call logs each of these once. If the send tool declares `messageId`, each message gets a random one, kept when the message is re-sent after the server drops the MCP session.
-- **Sign-in.** `auth` defaults to OAuth with discovery, as MCP authorization specifies: the MCP server answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`, its protected-resource metadata names the authorization server, and Pro-Tool-Call registers a client dynamically. The scopes requested are the ones the protected-resource metadata lists, unless `auth.scopes` names others.
+- **Sign-in.** `auth` defaults to OAuth with discovery, as MCP authorization specifies: the MCP server answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`, its protected-resource metadata names the authorization server, and Pro-Tool-Call signs in with its [client identity](#client-identity). The scopes requested are the ones the protected-resource metadata lists, unless `auth.scopes` names others.
 - **MCP.** Pro-Tool-Call speaks MCP over Streamable HTTP (JSON or SSE responses), keeps one MCP session per connection and starts a new one when the server drops it. Requests never follow redirects, responses are size-limited, and a 401 renews the token once, as for A2A endpoints.
 
 ##### The MCP tools binding in an agent card
@@ -971,6 +971,21 @@ Elsewhere:
 - `/pro-tool-call:connectors` and the `connectors` prompt show the compact table.
 - It never shows URLs, commands, arguments, environment values or headers.
 
+### Client identity
+
+An authorization server needs to know which app is asking. Without a `clientId` in the profile, Pro-Tool-Call picks, in the order the MCP authorization spec sets:
+
+1. **Its published identity**, where the server's metadata says `client_id_metadata_document_supported`. The client id is the URL `https://pro-tool-call.frontesa.io/oauth-client.json`, a public [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) with the name and callback URLs (its source is [`oauth/oauth-client.json`](oauth/oauth-client.json)). All users share it, and nothing is registered.
+2. **Dynamic client registration**, which creates a client at the server for each integration and site. The MCP spec deprecates it in favour of the published identity.
+
+Before opening the browser, Pro-Tool-Call fetches the document to check that it is there and lists the callback URL. If it isn't, or `PTC_CALLBACK_PORT` or `redirectUri` names a callback it doesn't list, it registers dynamically instead. It also does so where the token endpoint lists no support for public clients.
+
+- **Existing sign-ins** keep the client they were registered with. To move one over, run `ptc logout <integration>` and sign in again.
+- **To always register**, set `"auth": { "type": "oauth", "clientRegistration": "dynamic" }`: for example when a server shows an error page for the published identity.
+- **To use your own identity**, for example your organization's, publish a document and set its URL as `clientId`. Its `redirect_uris` must include the callback URL.
+
+The published identity helps only where the server supports it. A provider that wants every app registered with it, or approves apps by hand, still needs a pre-registered client.
+
 ### Callback URLs
 
 The callback URL registered with the provider and the profile's `auth.redirectUri` must match. Pro-Tool-Call supports:
@@ -1071,7 +1086,7 @@ For an A2A agent, a call goes through these steps; MCP server integrations share
 
 1. **Endpoint.** Reads the agent card, or the profile's `endpoint`, to pick the JSON-RPC endpoint and the protocol version (or, with `mcpTools` or the MCP tools binding, calls an MCP server's tools instead; see [Agents reachable as MCP tools](#agents-reachable-as-mcp-tools); with `url`, finds the card first, see [Finding an agent from one URL](#finding-an-agent-from-one-url)) (v0.3, v1.0 or v1.1; later 1.x minors are spoken as 1.1). For v1.1 it sends `A2A-Version: 1.1`, reads the task `timeline` when there is no `history`, uses `generation` to tell task snapshots apart, records `messageUpdate` events, reports a `StreamError` as a failure, and skips stream payloads it does not know.
 2. **OAuth discovery.** For OAuth agents, it reads RFC 9728 protected-resource metadata, then RFC 8414 authorization-server metadata, checking the issuer and resource. If that metadata is missing, it falls back to the card's `securitySchemes`, and to a generic card hint: a client registration endpoint (a URL ending in `/register`) that a card extension names in a `target_url` param, as Atlassian's cards do. A profile can also set the OAuth endpoints directly.
-3. **Sign-in.** Registers a public client via dynamic client registration, unless the profile names a pre-registered client. Then it runs authorization code + PKCE (S256), with a loopback redirect (by default `http://127.0.0.1:33418/callback`; see [Callback URLs](#callback-urls)).
+3. **Sign-in.** Picks the client: the profile's pre-registered one, else the published identity or a dynamic registration (see [Client identity](#client-identity)). Then it runs authorization code + PKCE (S256), with a loopback redirect (by default `http://127.0.0.1:33418/callback`; see [Callback URLs](#callback-urls)).
 4. **Streaming.** Uses `message/stream` (SSE) when the agent supports it. Streaming keeps each exchange in one request, which avoids per-conversation limits on asynchronous tasks (Rovo has one) and proxy timeouts. If the stream drops before the task settles, Pro-Tool-Call re-attaches with `SubscribeToTask` (`tasks/resubscribe` in v0.3) up to twice, then follows the task with `GetTask`. Otherwise it sends a non-blocking `message/send` and polls.
 5. **Credentials.** Keeps credentials per integration and site in `~/.config/pro-tool-call/credentials/<integration>[@<site>].json` (mode 0600). They are bound to the issuer, token endpoint and endpoint (A2A or MCP) they were issued for, refreshed automatically, and retried once after a 401.
 6. **Retries.** Reading or cancelling a task and fetching metadata are retried up to 3 times on network errors, 429 and 502–504, with exponential backoff and jitter, honouring `Retry-After`. Sending a message is retried only on 429 (rate limited, normally not processed) with the same `messageId`, so an agent can recognise a duplicate; other failures could repeat an action and are not retried. Token requests are never retried. No retry outlives the request timeout.
@@ -1094,7 +1109,7 @@ Each variable also works under its name from before the rename (`A2A_BRIDGE_` in
 | `PTC_PROFILES` | `$XDG_CONFIG_HOME/pro-tool-call/integrations.json` (missing file = Rovo only). The plugin and the extension pass their **Profile file** option here and read nothing else, not even `A2A_BRIDGE_PROFILES` |
 | `PTC_CREDENTIALS_DIR` | `$XDG_CONFIG_HOME/pro-tool-call/credentials` |
 | `PTC_USER_SITES` | `$XDG_CONFIG_HOME/pro-tool-call/user-sites.json` (sites added with `add_site` or `sites add`) |
-| `PTC_CALLBACK_PORT` | `33418` (changing it re-registers dynamically registered clients) |
+| `PTC_CALLBACK_PORT` | `33418` (changing it re-registers dynamically registered clients, and the [published identity](#client-identity) is no longer used) |
 | `PTC_ASK_TIMEOUT_MS` | `180000` |
 | `PTC_REQUEST_TIMEOUT_MS` | `120000` |
 | `PTC_LOGIN_TIMEOUT_MS` | `300000` |

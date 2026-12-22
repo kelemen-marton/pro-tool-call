@@ -1,4 +1,4 @@
-/** Persists the dynamically registered client and its tokens, readable by the current user only. */
+/** Persists the OAuth client and its tokens, readable by the current user only. */
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -11,6 +11,8 @@ export interface ClientRegistration {
   clientId: string;
   clientSecret?: string;
   redirectUri: string;
+  /** The client id is the published identity's URL: chosen again at each sign-in, never reused as a registration. */
+  published?: true;
 }
 
 export interface TokenSet {
@@ -22,7 +24,7 @@ export interface TokenSet {
 }
 
 export interface StoredAuth {
-  /** Authorization server the client was registered with. */
+  /** Authorization server the client signed in with. */
   issuer: string;
   /** Token endpoint the refresh token may be sent to. */
   tokenEndpoint?: string;
@@ -213,7 +215,7 @@ export class PrivateJsonFile<T> {
   }
 }
 
-/** Persists the dynamically registered client and its tokens. */
+/** Persists the OAuth client and its tokens. */
 export class AuthStore extends PrivateJsonFile<StoredAuth> {
   override async load(): Promise<StoredAuth | undefined> {
     const auth = await super.load();
