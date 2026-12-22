@@ -132,7 +132,7 @@ export function connectorId(raw: string): string {
 
 const MODE_NAMES: readonly ConnectorsMode[] = ['hide', 'show', 'keep'];
 
-interface ConnectorsRecord {
+export interface ConnectorsRecord {
   mode?: ConnectorsMode;
   scope?: HideScope;
   turnedOff: string[];
@@ -150,7 +150,7 @@ export const isConnectorName = (name: unknown): name is string =>
   typeof name === 'string' && name.length > 0 && name.length <= 100 && name.trim() === name && !UNSAFE_NAME_CHARS.test(name);
 const names = (value: unknown, max = MAX_RECORDED): string[] => [...new Set(Array.isArray(value) ? value.filter(isConnectorName) : [])].slice(0, max);
 
-async function readRecord(file: string): Promise<ConnectorsRecord> {
+export async function readRecord(file: string): Promise<ConnectorsRecord> {
   const record = await readJson(file, {}).catch(() => ({}) as Json);
   const mode = MODE_NAMES.find((m) => m === record['mode']);
   const scope = SCOPES.find((s) => s === record['scope']);

@@ -4,7 +4,8 @@
  * choice into the folder's `.claude/settings.local.json` (`enabledPlugins`), which wins over the user's settings.
  *
  * The plugins are the ones in Claude Code's registry (`<name>@<marketplace>`) and those Claude syncs from the account
- * (`<name>@synced`). Claude Code's built-in plugins and the skills folder aren't managed. The selector names plugins
+ * (`<name>@synced`). Claude Desktop hands its Code sessions the synced ones as `<name>@inline`, which `@synced` entries
+ * don't reach, so each choice for a synced plugin is written for both. Claude Code's built-in plugins and the skills folder aren't managed. The selector names plugins
  * by name or full id, comma-separated, with `!` to leave one out; Pro-Tool-Call's own plugin always stays enabled.
  * `plugin/hooks/plugins.mjs` repeats the matching for the start-up check; the tests keep the two in step.
  */
@@ -23,6 +24,9 @@ export interface InstalledPlugin {
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_PLUGINS = 300;
+
+/** The id a synced plugin has in Claude Desktop's Code sessions (and any plugin given with `--plugin-dir`). */
+export const inlineId = (name: string): string => `${name}@inline`;
 
 /** The registry's plugins, then the synced ones, each id once. */
 export async function installedPlugins(env: NodeJS.ProcessEnv = process.env): Promise<InstalledPlugin[]> {
@@ -77,7 +81,10 @@ export function choosePlugins(selector: PluginSelector, plugins: readonly Instal
   };
   const on = chosen(selector);
   const enabled: Record<string, boolean> = {};
-  for (const p of plugins) enabled[p.id] = p.name === APP_NAME || on.has(p.id);
+  for (const p of plugins) {
+    enabled[p.id] = p.name === APP_NAME || on.has(p.id);
+    if (p.id.endsWith('@synced')) enabled[inlineId(p.name)] = enabled[p.id]!;
+  }
   return { enabled, unknown };
 }
 

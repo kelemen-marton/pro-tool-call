@@ -851,6 +851,8 @@ export class OAuthSession {
       this.as.registrationEndpoint,
       {
         client_name: CLIENT_NAME,
+        // Without it a server assumes a web application, whose callbacks can't be loopback (OpenID Connect registration).
+        application_type: isLoopbackRedirect(redirectUri) ? 'native' : 'web',
         redirect_uris: [redirectUri],
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],

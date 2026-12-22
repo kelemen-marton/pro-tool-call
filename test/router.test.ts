@@ -594,7 +594,7 @@ describe('router: credentials of sites the user adds', () => {
     // Added sites don't widen what is trusted.
     const added = agentWith(header);
     added.namedSites!.set('x', { label: 'x', url: 'https://x.example.com/mcp', aliases: [], tags: [], userAdded: true });
-    assert.ok(!trustedOrigins(added).includes('https://x.example.com'));
+    assert.ok(trustedOrigins(added).every((origin) => origin !== 'https://x.example.com'));
     // Without an inherited credential, any https server can be added.
     assert.ok(newUserSite(agentWith({ type: 'oauth' }), 'other', { url: 'https://other.example.org/mcp' }));
   });

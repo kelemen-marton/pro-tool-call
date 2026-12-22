@@ -155,7 +155,7 @@ describe('identifySite', () => {
       assert.deepEqual(await identifySite(sign, { host: 'unread.atlassian.net', fetchFn }), { host: 'unread.atlassian.net' });
       assert.deepEqual(lookups, []);
       assert.equal(store.saved.length, 0, 'an unchecked site is never recorded as confirmed');
-      const said = errors.mock.calls.map((c) => c.arguments.join(' ')).filter((l) => l.includes('unread.atlassian.net'));
+      const said = errors.mock.calls.map((c) => c.arguments.join(' ')).filter((l) => l.split(/[^\w.-]+/).some((word) => word === 'unread.atlassian.net'));
       assert.equal(said.length, 1);
       assert.match(said[0]!, /is not checked; it is a label only/);
     } finally {

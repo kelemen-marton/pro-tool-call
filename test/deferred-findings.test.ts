@@ -141,7 +141,7 @@ describe('#28: a url card naming another origin is refused unless the profile al
       assert.match(err.message, /"allowedOrigins": \["https:\/\/rpc\.example\.org"\]/);
       return true;
     });
-    assert.ok(requested.every((url) => !url.startsWith('https://rpc.example.org')), requested.join(', '));
+    assert.ok(requested.every((url) => new URL(url).origin !== 'https://rpc.example.org'), requested.join(', '));
   });
 
   it('connects when the profile lists the endpoint origin', async () => {

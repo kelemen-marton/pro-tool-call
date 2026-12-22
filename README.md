@@ -915,7 +915,8 @@ plugin any of them enables is on, then the environment's own list applies, as fo
 
 `ptc environments apply [<folder>]` (the current folder by default) writes the choice into the folder's
 `.claude/settings.local.json`, under `enabledPlugins`: every installed plugin on or off, those from Claude Code's
-registry (`<name>@<marketplace>`) and those synced from your account (`<name>@synced`). Built-in plugins and the skills
+registry (`<name>@<marketplace>`) and those synced from your account (`<name>@synced`, and `<name>@inline`, as Claude
+Desktop's Code tab loads the same plugins; that entry also covers a plugin of this name given with `--plugin-dir`). Built-in plugins and the skills
 folder aren't managed; Pro-Tool-Call's own plugin stays on. It uses the environment `environments which` resolves, or
 `--env <env>`, shows the change and writes it once you confirm (or with `--yes`), keeping the folder's other settings and
 the old file as `.bak`. Run `/reload-plugins` in open sessions afterwards. An environment without `plugins` leaves
