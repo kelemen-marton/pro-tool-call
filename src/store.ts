@@ -4,6 +4,7 @@ import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:
 import { dirname } from 'node:path';
 import { log } from './log.ts';
 import { errorMessage } from './http.ts';
+import { holdTokens } from './secrets.ts';
 import type { SiteIdentity } from './sites.ts';
 
 export interface ClientRegistration {
@@ -213,4 +214,19 @@ export class PrivateJsonFile<T> {
 }
 
 /** Persists the dynamically registered client and its tokens. */
-export class AuthStore extends PrivateJsonFile<StoredAuth> {}
+export class AuthStore extends PrivateJsonFile<StoredAuth> {
+  override async load(): Promise<StoredAuth | undefined> {
+    const auth = await super.load();
+    hold(auth);
+    return auth;
+  }
+
+  override async save(auth: StoredAuth): Promise<void> {
+    hold(auth);
+    return super.save(auth);
+  }
+}
+
+/** Every credential passes through its file, so holding them here covers all sign-ins. */
+const hold = (auth: StoredAuth | undefined): void =>
+  holdTokens(auth?.client?.clientSecret, auth?.tokens?.accessToken, auth?.tokens?.refreshToken);

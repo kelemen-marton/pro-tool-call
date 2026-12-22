@@ -19,6 +19,7 @@ import { log } from './log.ts';
 import { APP_NAME, CLI_NAME, DESCRIPTION, DISPLAY_NAME, ICONS, REPOSITORY_URL, VERSION } from './meta.ts';
 import { describeSiteFacets, findSite, inheritedCredential, newUserSite, userSitesRefused, type Integration, type NamedSite, type Profiles } from './profiles.ts';
 import { describeAccount, matchSite, missingSiteIdentity, normaliseSite, siteIdentityHook, sitesMentioned, type SiteIdentity } from './sites.ts';
+import { hideSecrets } from './secrets.ts';
 import { cleanText, oneLine } from './text.ts';
 import { currentTrace, inTrace } from './trace.ts';
 import { currentTask, isInterruptedState, isTerminalState, SessionStore, type SessionRecord } from './sessions.ts';
@@ -392,7 +393,7 @@ export function createServer(
 
   /** Error text can quote the agent (JSON-RPC messages, HTTP bodies): bounded and without control characters. */
   const errorResult = (text: string): CallToolResult => {
-    const clean = cleanText(text);
+    const clean = cleanText(hideSecrets(text));
     return { content: [{ type: 'text', text: clean.length > 2_000 ? `${clean.slice(0, 2_000)}…` : clean }], isError: true };
   };
 

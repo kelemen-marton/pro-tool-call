@@ -1,5 +1,6 @@
 /** Small JSON-over-fetch helpers shared by the card, OAuth and A2A modules. */
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
+import { hideSecrets } from './secrets.ts';
 import { oneLine } from './text.ts';
 
 export type FetchFn = typeof fetch;
@@ -19,7 +20,7 @@ export class HttpError extends Error {
     this.name = 'HttpError';
     this.url = url;
     this.status = status;
-    this.body = body;
+    this.body = hideSecrets(body);
   }
 }
 
@@ -103,7 +104,7 @@ async function readJson<T>(res: Response, url: string): Promise<T> {
   return parseJson<T>(text, url);
 }
 
-/** A short code from a sign-in server (`invalid_grant`, `mac`): letters, `_` and `-` only, so never a token. */
+/** A short code from a sign-in server (`invalid_grant`, `mac`): letters, `_` and `-` only, unlike tokens. */
 export function plainCode(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z][A-Za-z_-]{0,49}$/.test(value) ? value : undefined;
 }
