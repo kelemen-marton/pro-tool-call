@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-22
+
 ### Changed
 
 - Plain-mode tools with an input schema of up to 64 KB are forwarded (32 KB before), and output schemas up to the same size are kept. GitBook's largest tools, such as the one that edits page content, are 33 to 44 KB and were left out.
