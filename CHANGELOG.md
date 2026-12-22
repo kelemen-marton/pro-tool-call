@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `claude-connectors hide --keep-exceptions` no longer lets connectors back in that an earlier run denied. Claude Code leaves denied connectors out of `claude mcp list`, so the daily refresh dropped them from the saved list and the next `hide` removed their entries from `deniedMcpServers`. A refresh now keeps denied connectors as last listed, and `hide` denies again those it denied before.
+
 ## [0.17.1] - 2026-12-22
 
 ### Changed

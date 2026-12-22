@@ -103,6 +103,51 @@ describe('account connectors', () => {
   });
 });
 
+describe('account connectors: denied ones', () => {
+  const settingsFile = () => join(dir, 'claude', 'settings.json');
+  const denied = async () => ((JSON.parse(await readFile(settingsFile(), 'utf8')) as { deniedMcpServers?: Array<{ serverName: string }> }).deniedMcpServers ?? []).map((e) => e.serverName);
+  /** `claude mcp list` as Claude Code gives it: without the connectors the settings deny. */
+  const list = async () => {
+    const hidden = await denied();
+    return LIST.split('\n').filter((line) => !hidden.some((name) => line.startsWith(`${name}: `))).join('\n');
+  };
+  const refresh = () => refreshAccountConnectors(env, list);
+  const hide = () => claudeConnectorsCommand(['hide', '--keep-exceptions'], env, { keepConnectors: async () => ['Gmail'], refreshAccountConnectors: async () => undefined });
+  const names = async () => (await cachedAccountConnectors(env)).map((c) => c.name);
+  beforeEach(async () => {
+    await mkdir(join(dir, 'claude'), { recursive: true });
+    await writeFile(settingsFile(), '{}');
+  });
+
+  it('a refresh keeps the connectors the settings deny, and hide keeps denying them', async () => {
+    await refresh();
+    await hide();
+    const before = await denied();
+    assert.deepEqual(before, ['claude.ai Grafana Cloud', 'claude.ai Box']);
+    await refresh();
+    assert.deepEqual(await names(), ['Gmail', 'Grafana Cloud', 'Box']);
+    assert.match(await hide(), /Nothing to change/);
+    assert.deepEqual(await denied(), before);
+  });
+
+  it('hide denies again what it denied before, also when the saved list has lost it', async () => {
+    await refresh();
+    await hide();
+    // The list as an earlier version left it after a refresh.
+    const file = accountConnectorsFile(env);
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { connectors: Array<{ name: string }> };
+    await writeFile(file, JSON.stringify({ ...saved, connectors: saved.connectors.filter((c) => c.name === 'Gmail') }));
+    await hide();
+    assert.deepEqual(await denied(), ['claude.ai Grafana Cloud', 'claude.ai Box']);
+  });
+
+  it('a refresh forgets a connector the account no longer has once nothing denies it', async () => {
+    await refresh();
+    await refreshAccountConnectors(env, async () => LIST.split('\n').filter((line) => !line.startsWith('claude.ai Box')).join('\n'));
+    assert.deepEqual(await names(), ['Gmail', 'Grafana Cloud']);
+  });
+});
+
 describe('account connectors: refreshing', () => {
   it('lists once when several processes start together, and a stale lock is taken over', async () => {
     let runs = 0;

@@ -22,7 +22,9 @@ export interface Candidate {
 /** Bigger files are skipped: `.claude.json` holds every project's history and can grow. */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_CANDIDATES = 200;
-const CLAUDE_AI_PREFIX = 'claude.ai ';
+/** How Claude Code names a claude.ai connector among its MCP servers, and so in `deniedMcpServers`. */
+export const CLAUDE_AI_PREFIX = 'claude.ai ';
+export const DENY_KEY = 'deniedMcpServers';
 
 export const home = (env: NodeJS.ProcessEnv): string => env['HOME'] || env['USERPROFILE'] || homedir();
 /** Claude Code keeps `.claude.json` in `CLAUDE_CONFIG_DIR` when that is set, else in the home folder. */
@@ -50,6 +52,17 @@ export const keys = (v: unknown): string[] => (isObject(v) ? Object.keys(v) : []
 const usable = (name: string): boolean => name.length > 0 && name.length <= 100 && !UNSAFE_NAME_CHARS.test(name);
 /** Pro-Tool-Call itself is never a candidate. */
 export const isSelf = (name: string): boolean => [APP_NAME, DISPLAY_NAME].some((n) => n.toLowerCase() === name.toLowerCase()) || name.startsWith(`plugin:${APP_NAME}:`);
+
+/** The claude.ai connectors named in the settings' `deniedMcpServers`, by anyone. */
+export function deniedNames(settings: Record<string, unknown>): string[] {
+  const list = settings[DENY_KEY];
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((e) => (isObject(e) && typeof e['serverName'] === 'string' && e['serverName'].startsWith(CLAUDE_AI_PREFIX) ? [e['serverName'].slice(CLAUDE_AI_PREFIX.length)] : []));
+}
+
+/** Those the user's Claude Code settings deny; empty when the file can't be read. */
+export const deniedConnectors = async (env: NodeJS.ProcessEnv = process.env): Promise<string[]> =>
+  deniedNames((await readObject(join(env['CLAUDE_CONFIG_DIR'] || join(home(env), '.claude'), 'settings.json'))) ?? {});
 
 /** The candidates, claude.ai connectors first, each name once per source. */
 export async function connectorCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Promise<Candidate[]> {
