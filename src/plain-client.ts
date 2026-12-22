@@ -52,6 +52,7 @@ import { log } from './log.ts';
 import { APP_NAME, DISPLAY_NAME, VERSION } from './meta.ts';
 import type { ToolMap } from './mcp-tools.ts';
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
+import { hideSecrets, hideSecretsIn } from './secrets.ts';
 import { oneLine } from './text.ts';
 import { linkSignals } from './abort.ts';
 import { currentTrace, traceparent } from './trace.ts';
@@ -247,10 +248,18 @@ export function siteFetch(
   }) as FetchFn;
 }
 
-/** An HTTP failure the transport reports, as the bridge's HttpError (which the error advice understands). */
+/**
+ * An HTTP failure the transport reports, as the bridge's HttpError (which the error advice understands). Other errors
+ * go on to the client as they are, so credentials the server repeated in one are hidden here.
+ */
 function asHttpError(err: unknown, url: string): unknown {
   if (err instanceof StreamableHTTPError && typeof err.code === 'number' && err.code >= 400) {
     return new HttpError(url, err.code, err.message.replace(/^Streamable HTTP error: (Error POSTing to endpoint: )?/, ''));
+  }
+  if (err instanceof Error) {
+    err.message = hideSecrets(err.message);
+    // In place, so the SDK's own kinds of error keep their class.
+    if (err instanceof McpError) Object.assign(err, { data: hideSecretsIn(err.data) });
   }
   return err;
 }
@@ -382,7 +391,7 @@ export class PlainMcpClient {
     args: Record<string, unknown>,
     { signal, onprogress, relay }: { signal?: AbortSignal; onprogress?: (progress: Progress) => void; relay?: SiteRelay } = {},
   ): Promise<CallToolResult> {
-    return this.#inSession(async (client) => {
+    const outcome = await this.#inSession(async (client): Promise<CallToolResult> => {
       if (this.#logPayloads) log(payloadLine(this.#label, `tools/call ${name}`, { url: this.endpoint.url, params: args, headers: {} }));
       if (!relay) {
         const result = await client.callTool({ name, arguments: args }, CallToolResultSchema, {
@@ -425,6 +434,8 @@ export class PlainMcpClient {
         this.#calls.splice(this.#calls.indexOf(call), 1);
       }
     });
+    // A result is the user's data and stays as it is; a tool's error text can quote our request.
+    return outcome.isError ? hideSecretsIn(outcome) : outcome;
   }
 
   /**

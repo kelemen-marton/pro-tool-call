@@ -1,5 +1,6 @@
 /** Small JSON-over-fetch helpers shared by the card, OAuth and A2A modules. */
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
+import { hideSecrets } from './secrets.ts';
 import { oneLine } from './text.ts';
 
 export type FetchFn = typeof fetch;
@@ -19,7 +20,7 @@ export class HttpError extends Error {
     this.name = 'HttpError';
     this.url = url;
     this.status = status;
-    this.body = body;
+    this.body = hideSecrets(body);
   }
 }
 

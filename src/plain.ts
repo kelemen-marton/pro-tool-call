@@ -43,6 +43,7 @@ import type { PlainMcpClient, SiteRelay } from './plain-client.ts';
 import { SignInRequiredError, withoutSignIn } from './oauth.ts';
 import { describeSiteFacets, findSite, type Integration } from './profiles.ts';
 import { PrivateJsonFile } from './store.ts';
+import { hideSecretsIn } from './secrets.ts';
 import { oneLine } from './text.ts';
 import { linkSignals } from './abort.ts';
 import { AgentAnswers, DEFAULT_PLAIN_TOOLS, MAX_PLAIN_TOOLS, type AgentAnswer } from './answers.ts';
@@ -1246,7 +1247,7 @@ export class ForwardedMcpServer {
     if (count?.second === second && count.count >= MAX_LOGS_PER_SECOND) return;
     this.#logCount.set(site ?? '', count?.second === second ? { second, count: count.count + 1 } : { second, count: 1 });
     void this.#deps.server.server
-      .sendLoggingMessage({ level: params.level, logger: site ? `${this.profile.name}/${site}` : this.profile.name, data: boundedLogData(params.data) })
+      .sendLoggingMessage({ level: params.level, logger: site ? `${this.profile.name}/${site}` : this.profile.name, data: boundedLogData(hideSecretsIn(params.data)) })
       .catch(() => undefined);
   }
 

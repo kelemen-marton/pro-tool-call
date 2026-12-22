@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Security
 
 - Errors from a sign-in server no longer quote its answer, only the HTTP status and the OAuth error code. A server that repeated the request in an error, or answered with something other than JSON, could put a refresh token, client secret or access token into the log or an error message.
+- Tokens, client secrets and API keys that a server repeats in an error are replaced with `***` in error messages and in the log, for every integration and for local servers' own output.
 
 ## [0.17.2] - 2026-12-22
 
