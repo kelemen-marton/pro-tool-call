@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
 import { configDir } from './config.ts';
-import { connectorCandidates } from './connector-candidates.ts';
+import { connectorCandidates, deniedConnectors } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { integrationKeys, urlKey } from './plugin-servers.ts';
 import type { Integration } from './profiles.ts';
@@ -152,7 +152,15 @@ export async function refreshAccountConnectors(env: NodeJS.ProcessEnv = process.
   // Signed out or no connectors listed: keep the last list rather than forget it, but record the attempt, so the next
   // start doesn't list again (for a user without claude.ai connectors, that would be every start).
   const empty = !connectors.length;
-  if (empty) connectors = await cachedAccountConnectors(env);
+  const cached = await cachedAccountConnectors(env);
+  if (empty) connectors = cached;
+  else {
+    // `claude mcp list` leaves out the connectors the settings deny (as `hide --keep-exceptions` does): that one is
+    // missing doesn't mean the account no longer has it, so it stays as last listed.
+    const denied = new Set(await deniedConnectors(env));
+    const listed = new Set(connectors.map((c) => c.name));
+    connectors = [...connectors, ...cached.filter((c) => denied.has(c.name) && !listed.has(c.name))].slice(0, MAX_CONNECTORS);
+  }
   const file = accountConnectorsFile(env);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;

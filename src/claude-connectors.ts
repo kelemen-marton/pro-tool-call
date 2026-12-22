@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { configDir } from './config.ts';
 import { APP_NAME, CLI_NAME, DISPLAY_NAME } from './meta.ts';
 import type { Integration } from './profiles.ts';
-import { connectorCandidates, numberedCandidates } from './connector-candidates.ts';
+import { CLAUDE_AI_PREFIX, connectorCandidates, deniedNames, DENY_KEY, numberedCandidates } from './connector-candidates.ts';
 import { UNSAFE_NAME_CHARS } from './text.ts';
 import { cachedAccountConnectors } from './account-connectors.ts';
 
@@ -45,9 +45,6 @@ export type ConnectorsMode = 'hide' | 'show' | 'keep';
 /** What `hide` switches off: every connector, or all but the profile's `keepConnectors`. */
 export type HideScope = 'all' | 'keepExceptions';
 const SCOPES: readonly HideScope[] = ['all', 'keepExceptions'];
-/** How Claude Code names a claude.ai connector among its MCP servers, and so in `deniedMcpServers`. */
-export const CLAUDE_AI_PREFIX = 'claude.ai ';
-const DENY_KEY = 'deniedMcpServers';
 
 /** What Claude Code reads as "off" for the variable. */
 export const isOff = (value: unknown): boolean =>
@@ -203,13 +200,6 @@ export async function knownConnectors(env: NodeJS.ProcessEnv = process.env): Pro
   // Those Claude Code has connected, and the account's others as `claude mcp list` last listed them.
   const names = (await connectorCandidates(env)).filter((c) => c.source === 'claude.ai').map((c) => c.name);
   return [...new Set([...names, ...(await cachedAccountConnectors(env)).map((c) => c.name)])];
-}
-
-/** The claude.ai connectors named in the settings' `deniedMcpServers`, by anyone. */
-function deniedNames(settings: Json): string[] {
-  const list = settings[DENY_KEY];
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((e) => (isObject(e) && typeof e['serverName'] === 'string' && e['serverName'].startsWith(CLAUDE_AI_PREFIX) ? [e['serverName'].slice(CLAUDE_AI_PREFIX.length)] : []));
 }
 
 /** An entry this module wrote: `{ "serverName": "claude.ai <name>" }` for a recorded name, nothing else in it. */
@@ -473,7 +463,8 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     // stays, so adding names later takes effect at the next hide.
     if (keep.length) {
       await deps.refreshAccountConnectors?.();
-      keepExceptions = { keep, known: await knownConnectors(env) };
+      // Also those the last hide denied: Claude Code doesn't list a denied connector, so the list may lack them.
+      keepExceptions = { keep, known: [...new Set([...(await knownConnectors(env)), ...previous.denied])] };
     }
   }
   // A broken profile file stops none of the modes: the plugin copies are then left as they were denied.
