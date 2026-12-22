@@ -51,8 +51,8 @@ import { DISPLAY_NAME } from './meta.ts';
 export { DEFAULT_PLAIN_TOOLS, MAX_PLAIN_TOOLS } from './answers.ts';
 /** A forwarded description is cut to this many characters. */
 export const MAX_DESCRIPTION_CHARS = 2_000;
-/** A tool whose input schema is larger than this is not forwarded. */
-export const MAX_SCHEMA_BYTES = 32 * 1024;
+/** A tool whose input schema is larger than this is not forwarded; a larger output schema is dropped. */
+export const MAX_SCHEMA_BYTES = 64 * 1024;
 /** The argument the bridge adds to pick a site; never `site`, which a tool may have itself. */
 export const SITE_ARG = 'bridge_site';
 /** The argument for running a tool on several sites at once. */

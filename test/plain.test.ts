@@ -181,6 +181,8 @@ describe('plain MCP mode: the tool plan', () => {
     const ids = cleanTool(tool('y', { inputSchema: { type: 'object', $id: 'urn:x', $schema: 'x', id: 'x' } as Tool['inputSchema'] }));
     assert.ok('tool' in ids);
     assert.deepEqual(ids.tool.inputSchema, { type: 'object' });
+    // As large as real servers' biggest tools (GitBook's reach 44 KB).
+    assert.ok('tool' in cleanTool(tool('y', { inputSchema: { type: 'object', description: 'x'.repeat(45_000) } })));
     const big = cleanTool(tool('z', { inputSchema: { type: 'object', description: 'x'.repeat(MAX_SCHEMA_BYTES) } }));
     assert.ok('skipped' in big);
   });
