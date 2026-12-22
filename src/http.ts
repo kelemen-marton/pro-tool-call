@@ -103,6 +103,27 @@ async function readJson<T>(res: Response, url: string): Promise<T> {
   return parseJson<T>(text, url);
 }
 
+/** A short code from a sign-in server (`invalid_grant`, `mac`): letters, `_` and `-` only, so never a token. */
+export function plainCode(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z][A-Za-z_-]{0,49}$/.test(value) ? value : undefined;
+}
+
+/**
+ * Reads the answer to a sign-in request. Such an answer can hold tokens, or repeat the request with its refresh
+ * token and client secret, and errors are logged and shown: they name the status and the OAuth error code only.
+ */
+async function readSignInJson<T>(res: Response, url: string): Promise<T> {
+  const text = await readTextLimited(res);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    if (res.ok) throw new Error(`Invalid JSON from ${url} (its text is not shown: it may hold credentials)`);
+  }
+  if (!res.ok) throw new HttpError(url, res.status, plainCode((body as { error?: unknown } | null | undefined)?.error) ?? '');
+  return body as T;
+}
+
 /** GET for public metadata. Redirects are followed (only to HTTPS) unless `redirect: 'error'`. */
 export async function getJson<T>(
   url: string,
@@ -133,7 +154,7 @@ export async function postJson<T>(url: string, body: unknown, fetchFn: FetchFn =
     redirect: 'error',
     signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
-  return readJson<T>(res, url);
+  return readSignInJson<T>(res, url);
 }
 
 export async function postForm<T>(url: string, body: URLSearchParams, fetchFn: FetchFn = fetch): Promise<T> {
@@ -145,7 +166,7 @@ export async function postForm<T>(url: string, body: URLSearchParams, fetchFn: F
     redirect: 'error',
     signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
-  return readJson<T>(res, url);
+  return readSignInJson<T>(res, url);
 }
 
 export function errorMessage(err: unknown): string {

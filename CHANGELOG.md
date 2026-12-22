@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Errors from a sign-in server no longer quote its answer, only the HTTP status and the OAuth error code. A server that repeated the request in an error, or answered with something other than JSON, could put a refresh token, client secret or access token into the log or an error message.
+
 ## [0.17.2] - 2026-12-22
 
 ### Fixed

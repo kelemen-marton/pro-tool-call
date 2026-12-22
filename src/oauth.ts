@@ -9,7 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CardOAuthHints } from './card.ts';
-import { assertNoDowngrade, assertSecureUrl, errorMessage, getJson, postForm, postJson, type FetchFn } from './http.ts';
+import { assertNoDowngrade, assertSecureUrl, errorMessage, getJson, plainCode, postForm, postJson, type FetchFn } from './http.ts';
 import { log } from './log.ts';
 import { DISPLAY_NAME } from './meta.ts';
 import type { SiteIdentity } from './sites.ts';
@@ -337,10 +337,11 @@ interface TokenResponse {
 /** Converts a token endpoint response, keeping the previous refresh token if the server did not rotate it. */
 export function toTokenSet(resp: TokenResponse, now = Date.now(), previousRefreshToken?: string): TokenSet {
   if (!resp.access_token) {
-    throw new Error(`Token endpoint returned no access_token${resp.error ? ` (${resp.error})` : ''}`);
+    const code = plainCode(resp.error);
+    throw new Error(`Token endpoint returned no access_token${code ? ` (${code})` : ''}`);
   }
   if (resp.token_type && resp.token_type.toLowerCase() !== 'bearer') {
-    throw new Error(`Unsupported token type "${resp.token_type}"`);
+    throw new Error(`Unsupported token type "${plainCode(resp.token_type) ?? 'not shown'}"`);
   }
   return {
     accessToken: resp.access_token,
