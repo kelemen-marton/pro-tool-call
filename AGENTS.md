@@ -8,6 +8,7 @@
   - no `Signed-off-by:` lines;
   - no "Generated with …" lines.
 - Work on a branch and open a pull request; don't push directly to `main`. CI must pass before merging.
+- After every push to a pull request, run `node scripts/watch-ci.ts` in the background and act on its result (exit code 0: all checks passed, 1: a check failed, 2: stopped, see its last line). It restarts jobs that no hosted runner picks up. Don't cancel or re-run CI by hand meanwhile, and never do so for release runs.
 
 ## Project
 

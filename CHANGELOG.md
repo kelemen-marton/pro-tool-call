@@ -8,7 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Pro-Tool-Call has a published OAuth identity (a Client ID Metadata Document at `https://pro-tool-call.frontesa.io/oauth-client.json`) and uses it for new sign-ins where the authorization server supports it, instead of registering a client. The MCP authorization spec now prefers this and deprecates dynamic client registration. If the document can't be fetched or doesn't list the callback URL, Pro-Tool-Call registers dynamically as before. Existing sign-ins are unchanged. `auth.clientRegistration: "dynamic"` always registers; to use your own document, set its URL as `clientId`.
+- Pro-Tool-Call has a published OAuth identity (a Client ID Metadata Document at `https://pro-tool-call.frontesa.io/oauth-client.json`) and uses it for new sign-ins where the authorization server supports it, instead of registering a client. The MCP authorization spec now prefers this and deprecates dynamic client registration. If the document can't be fetched or doesn't list the callback URL, Pro-Tool-Call registers dynamically as before. Existing sign-ins are unchanged. `auth.clientRegistration: "dynamic"` always registers; to use your own document, set its URL as `clientId`. Each such sign-in asks for the consent screen, so an approval given for one integration never silently covers another. Versions before 0.18 refuse a profile file that contains `clientRegistration`.
+
+### Fixed
+
+- When a sign-in can't be renewed because the authorization server is down, busy or unreachable, it is kept and the call fails with that reason. Before, a browser sign-in opened and replaced it.
 
 ### Security
 

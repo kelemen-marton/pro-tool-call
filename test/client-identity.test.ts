@@ -174,8 +174,10 @@ describe('choosing the client', () => {
       ...opts,
     });
     await assert.rejects(session.login(), /stop before the browser/);
-    return { clientId: authorize!.searchParams.get('client_id'), registrations, checks: calls.length };
+    sent = authorize!.searchParams;
+    return { clientId: sent.get('client_id'), registrations, checks: calls.length };
   }
+  let sent = new URLSearchParams();
 
   it('uses the published identity where the server supports it, registering nothing', async () => {
     assert.deepEqual(await chosen(AS), { clientId: CLIENT_METADATA_URL, registrations: 0, checks: 1 });
@@ -200,6 +202,23 @@ describe('choosing the client', () => {
     assert.equal((await chosen({ ...as, noPublicClients: true })).clientId, CLIENT_METADATA_URL);
   });
 
+  it('always asks for consent and names the resource, but only with the published identity', async () => {
+    await chosen(AS);
+    assert.deepEqual([sent.get('prompt'), sent.get('resource')], ['consent', ENDPOINT], 'the endpoint when the metadata names none');
+    await chosen({ ...AS, resource: 'https://mcp.example' });
+    assert.equal(sent.get('resource'), 'https://mcp.example');
+    await chosen(AS, { authorizeParams: { prompt: 'select_account consent' } });
+    assert.equal(sent.get('prompt'), 'select_account consent', "the profile's prompt wins");
+    await chosen(AS, { clientRegistration: 'dynamic' });
+    assert.deepEqual([sent.get('prompt'), sent.get('resource')], [null, null], 'registered clients send what they did before');
+  });
+
+  it("registers where another server's sign-in page may be paired with the token endpoint", async () => {
+    const split = { ...AS, authorizationEndpoint: 'https://honest.example/authorize' };
+    assert.equal((await chosen(split)).clientId, 'registered');
+    assert.equal((await chosen({ ...split, namesIssuer: true })).clientId, CLIENT_METADATA_URL);
+  });
+
   it('prefers a client of the profile', async () => {
     assert.deepEqual(await chosen(AS, { staticClient: { clientId: 'mine' } }), { clientId: 'mine', registrations: 0, checks: 0 });
   });
@@ -211,6 +230,8 @@ describe('choosing the client', () => {
     assert.deepEqual(await chosen(AS, {}, true, store), { clientId: 'earlier', registrations: 0, checks: 0 });
     await store.save({ ...base, client: { clientId: CLIENT_METADATA_URL, redirectUri: callbackAt(port), published: true } });
     assert.equal((await chosen(AS, {}, true, store)).clientId, CLIENT_METADATA_URL);
+    await store.save({ ...base, client: { clientId: CLIENT_METADATA_URL, redirectUri: callbackAt(port) } });
+    assert.equal((await chosen(AS, { clientRegistration: 'dynamic' }, true, store)).clientId, 'registered', 'known by its URL too');
     assert.equal((await chosen(AS, {}, false, store)).clientId, 'registered');
     assert.equal((await chosen(AS, { clientRegistration: 'dynamic' }, true, store)).clientId, 'registered');
   });
@@ -245,7 +266,7 @@ describe('signing in with the published identity', () => {
     scopes: [],
   });
 
-  async function session(openBrowser?: (url: string) => void) {
+  async function session(openBrowser?: (url: string) => void, rest?: typeof fetch) {
     const port = await freePort();
     const doc = documentFor(port);
     documents[CLIENT_METADATA_URL] = doc;
@@ -257,7 +278,7 @@ describe('signing in with the published identity', () => {
         endpoint: ENDPOINT,
         callbackPort: port,
         loginTimeoutMs: 5_000,
-        fetchFn: serving(() => Response.json(doc)).fetchFn,
+        fetchFn: serving(() => Response.json(doc), rest).fetchFn,
         openBrowser: openBrowser ?? ((url) => void fetch(url)),
       }),
     };
@@ -287,6 +308,45 @@ describe('signing in with the published identity', () => {
   it('names the way out when the server refuses the client', async () => {
     const { session: s } = await session(answering({ iss: server.issuer, error: 'unauthorized_client' }));
     await assert.rejects(s.login(), /unauthorized_client.*"clientRegistration": "dynamic"/);
+  });
+
+  it('sends the resource with the code and the refresh', async () => {
+    const bodies: URLSearchParams[] = [];
+    const { session: s } = await session(undefined, (async (url: string, init?: RequestInit) => {
+      if (init?.body instanceof URLSearchParams) bodies.push(init.body);
+      return fetch(url, init);
+    }) as typeof fetch);
+    await s.renew((await s.login()).accessToken);
+    assert.deepEqual(bodies.map((b) => [b.get('grant_type'), b.get('resource')]), [['authorization_code', ENDPOINT], ['refresh_token', ENDPOINT]]);
+  });
+
+  for (const [name, answer] of [
+    ['is down', () => new Response('', { status: 503 })],
+    ['is busy', () => new Response('', { status: 429 })],
+    ['is unreachable', () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))],
+    ['does not answer in time', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
+  ] as [string, () => Response | Promise<Response>][]) {
+    it(`keeps the sign-in when the server ${name} during a renewal`, async () => {
+      let failing = false;
+      let browsers = 0;
+      const { store, session: s } = await session(
+        (url) => void (browsers++, fetch(url)),
+        (async (url: string, init?: RequestInit) => (failing ? answer() : fetch(url, init))) as typeof fetch,
+      );
+      const { accessToken } = await s.login();
+      const saved = await store.load();
+      failing = true;
+      await assert.rejects(s.renew(accessToken), /could not be renewed for now.*It is kept/);
+      assert.deepEqual(await store.load(), saved);
+      assert.equal(browsers, 1);
+      failing = false;
+      assert.notEqual((await s.renew(accessToken)).accessToken, accessToken, 'works again afterwards');
+    });
+  }
+
+  it('gives no such advice for an issuer mismatch', async () => {
+    const { session: s } = await session(answering({ iss: 'https://other.example', code: 'c' }));
+    await assert.rejects(s.login(), (err: Error) => /issuer mismatch/.test(err.message) && !/clientRegistration/.test(err.message));
   });
 
   it('gives no such advice when the user declined', async () => {

@@ -11,9 +11,10 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CardOAuthHints } from './card.ts';
 import { CLIENT_METADATA_URL, publishedIdentityCovers } from './client-identity.ts';
-import { assertNoDowngrade, assertSecureUrl, errorMessage, getJson, plainCode, postForm, postJson, type FetchFn } from './http.ts';
+import { assertNoDowngrade, assertSecureUrl, errorMessage, getJson, HttpError, plainCode, postForm, postJson, sameOrigin, type FetchFn } from './http.ts';
 import { log } from './log.ts';
 import { DISPLAY_NAME } from './meta.ts';
+import { isTransientNetworkError } from './retry.ts';
 import type { SiteIdentity } from './sites.ts';
 import type { AuthStore, ClientRegistration, StoredAuth, TokenSet } from './store.ts';
 
@@ -645,6 +646,15 @@ export class BindingChangedError extends Error {
   }
 }
 
+/** The authorization server could not answer now (down, busy, unreachable): says nothing about the sign-in itself. */
+function isTemporary(err: unknown): boolean {
+  if (err instanceof HttpError) return err.status >= 500 || err.status === 429;
+  return isTransientNetworkError(err) || (err instanceof Error && err.name === 'TimeoutError');
+}
+
+/** Whether a saved client is the published identity rather than a registration. */
+const isPublished = (client: ClientRegistration): boolean => client.published === true || client.clientId === CLIENT_METADATA_URL;
+
 /** Hands out access tokens, refreshing or running the browser sign-in as needed. */
 export class OAuthSession {
   readonly as: AuthServer;
@@ -704,14 +714,19 @@ export class OAuthSession {
       const { staticClient } = this.#opts;
       const client = staticClient
         ? { ...staticClient, redirectUri: callback.redirectUri }
-        : saved?.client.redirectUri === callback.redirectUri && !saved.client.published
+        : saved?.client.redirectUri === callback.redirectUri && !isPublished(saved.client)
           ? saved.client
           : await this.#newClient(callback.redirectUri);
       // A new registration is saved together with the tokens, after the sign-in
       // succeeds: an abandoned sign-in must not overwrite the saved credentials.
 
       const pkce = createPkce();
-      const url = buildAuthorizeUrl(this.as, client, pkce, state, this.#opts.authorizeParams);
+      // Every integration and site shares the published identity, so a server could take an approval given for another
+      // one as covering this sign-in too. Always ask, and always say which resource the sign-in is for.
+      const url = buildAuthorizeUrl({ ...this.as, resource: this.#resource(client) }, client, pkce, state, {
+        ...(client.published ? { prompt: 'consent' } : {}),
+        ...this.#opts.authorizeParams,
+      });
       const site = this.#opts.site ? ` Choose the site ${this.#opts.site} if asked.` : '';
       log(`Sign in to allow ${DISPLAY_NAME} access (opening your browser).${site}\n  ${url}`);
       if (!isLoopbackRedirect(callback.redirectUri)) {
@@ -724,7 +739,8 @@ export class OAuthSession {
           this.#token(client, { grant_type: 'authorization_code', code, redirect_uri: client.redirectUri, code_verifier: pkce.verifier }),
         )
         .catch((err: unknown) => {
-          throw client.published ? this.#withRegistrationHint(err) : err;
+          if (client.published) this.#addRegistrationHint(err);
+          throw err;
         });
       await this.#save(this.#record(client, tokens));
       log('Signed in.');
@@ -751,6 +767,13 @@ export class OAuthSession {
         await this.#save(this.#record(saved.client, tokens));
         return tokens;
       } catch (err) {
+        // An outage must not replace a working sign-in. (A server that can't fetch the published document answers 503.)
+        if (isTemporary(err)) {
+          throw new Error(
+            `The sign-in could not be renewed for now: ${errorMessage(err)}. It is kept; try again later, or sign in again with the CLI \`login\` command.`,
+            { cause: err },
+          );
+        }
         log(`Token refresh failed, signing in again: ${errorMessage(err)}`);
         return undefined;
       }
@@ -786,10 +809,17 @@ export class OAuthSession {
   /**
    * In the MCP authorization spec's order: the published identity where the server supports it, else dynamic client
    * registration. A server that takes no public clients at its token endpoint gets a registration if it offers one.
+   *
+   * Not for endpoints on two origins, unless responses name their issuer: metadata pairing another server's sign-in
+   * page with its own token endpoint would get that server's code, which anyone can redeem for a public client id.
    */
   async #newClient(redirectUri: string): Promise<ClientRegistration> {
-    const { metadataDocuments, noPublicClients, registrationEndpoint } = this.as;
-    const wanted = metadataDocuments && this.#opts.clientRegistration === 'auto' && !(noPublicClients && registrationEndpoint);
+    const { metadataDocuments, noPublicClients, registrationEndpoint, namesIssuer, authorizationEndpoint, tokenEndpoint } = this.as;
+    const wanted =
+      metadataDocuments &&
+      this.#opts.clientRegistration === 'auto' &&
+      !(noPublicClients && registrationEndpoint) &&
+      (namesIssuer || sameOrigin(authorizationEndpoint, tokenEndpoint));
     if (wanted && (await publishedIdentityCovers(redirectUri, this.#opts.fetchFn))) {
       log(`Signing in as ${CLIENT_METADATA_URL}`);
       return { clientId: CLIENT_METADATA_URL, redirectUri, published: true };
@@ -797,21 +827,24 @@ export class OAuthSession {
     return this.#register(redirectUri);
   }
 
-  /** A server that refuses the published identity may only show it in the browser: name the way out. */
-  #withRegistrationHint(err: unknown): unknown {
-    const message = errorMessage(err);
-    if (!this.as.registrationEndpoint || /access_denied/.test(message)) return err;
-    return new Error(
-      `${message}. If the browser showed that the server refuses the client ${CLIENT_METADATA_URL}, set "clientRegistration": "dynamic" in the integration's auth.`,
-      { cause: err },
-    );
+  /** When the server refused the published identity, or may have (that can show only in the browser): the way out. */
+  #addRegistrationHint(err: unknown): void {
+    if (!(err instanceof Error) || !this.as.registrationEndpoint) return;
+    const refused = /\b(invalid_client|unauthorized_client|invalid_request)\b/.test(err.message);
+    if (!refused && !/^Timed out waiting for the browser/.test(err.message)) return;
+    err.message += `. ${refused ? 'If' : 'If the browser showed that'} the server refuses the client ${CLIENT_METADATA_URL}, set "clientRegistration": "dynamic" in the integration's auth.`;
+  }
+
+  /** RFC 8707: what the tokens are for. The published identity always names it, if only by the endpoint itself. */
+  #resource(client: ClientRegistration): string | undefined {
+    return this.as.resource ?? (client.published ? this.#opts.endpoint : undefined);
   }
 
   async #register(redirectUri: string): Promise<ClientRegistration> {
     if (!this.as.registrationEndpoint) {
       throw new Error(
         'The authorization server does not advertise a dynamic client registration endpoint' +
-          (this.as.metadataDocuments ? `, and the published client identity could not be used for the callback ${redirectUri} (the log says why)` : ''),
+          (this.as.metadataDocuments ? `, and the published client identity could not be used for it with the callback ${redirectUri}` : ''),
       );
     }
     const resp = await postJson<{ client_id?: string; client_secret?: string }>(
@@ -834,6 +867,8 @@ export class OAuthSession {
   async #token(client: ClientRegistration, params: Record<string, string>, previousRefreshToken?: string): Promise<TokenSet> {
     const body = new URLSearchParams({ ...params, client_id: client.clientId });
     if (client.clientSecret) body.set('client_secret', client.clientSecret);
+    const resource = client.published ? this.#resource(client) : undefined;
+    if (resource) body.set('resource', resource);
     const resp = await postForm<TokenResponse>(this.as.tokenEndpoint, body, this.#opts.fetchFn);
     return toTokenSet(resp, Date.now(), previousRefreshToken);
   }

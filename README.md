@@ -978,10 +978,10 @@ An authorization server needs to know which app is asking. Without a `clientId` 
 1. **Its published identity**, where the server's metadata says `client_id_metadata_document_supported`. The client id is the URL `https://pro-tool-call.frontesa.io/oauth-client.json`, a public [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) with the name and callback URLs (its source is [`oauth/oauth-client.json`](oauth/oauth-client.json)). All users share it, and nothing is registered.
 2. **Dynamic client registration**, which creates a client at the server for each integration and site. The MCP spec deprecates it in favour of the published identity.
 
-Before opening the browser, Pro-Tool-Call fetches the document to check that it is there and lists the callback URL. If it isn't, or `PTC_CALLBACK_PORT` or `redirectUri` names a callback it doesn't list, it registers dynamically instead. It also does so where the token endpoint lists no support for public clients.
+Before opening the browser, Pro-Tool-Call fetches the document to check that it is there and lists the callback URL. If it isn't, or `PTC_CALLBACK_PORT` or `redirectUri` names a callback it doesn't list, it registers dynamically instead. It also does so where the token endpoint lists no support for public clients, or where the sign-in page and the token endpoint are on different origins and the server doesn't promise to name itself in its responses (RFC 9207). A registration made this way is then kept, like any existing one.
 
 - **Existing sign-ins** keep the client they were registered with. To move one over, run `ptc logout <integration>` and sign in again.
-- **To always register**, set `"auth": { "type": "oauth", "clientRegistration": "dynamic" }`: for example when a server shows an error page for the published identity.
+- **To always register**, set `"auth": { "type": "oauth", "clientRegistration": "dynamic" }`: for example when a server shows an error page for the published identity. If you are already signed in with that identity, also run `ptc logout <integration>`.
 - **To use your own identity**, for example your organization's, publish a document and set its URL as `clientId`. Its `redirect_uris` must include the callback URL.
 
 The published identity helps only where the server supports it. A provider that wants every app registered with it, or approves apps by hand, still needs a pre-registered client.
