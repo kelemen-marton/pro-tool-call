@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -226,15 +228,20 @@ describe('protected-resource metadata discovery', () => {
       { scopes: [] },
       challengingFetch('Bearer resource_metadata="https://mcp.example/meta/prm"', {
         'https://mcp.example/meta/prm': { resource: 'https://mcp.example', authorization_servers: ['https://as.example'] },
-        // Present but must not be consulted: the challenge wins.
+        // Present, and asked for alongside the challenge, but not used: the challenge wins.
         'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: 'https://mcp.example', authorization_servers: ['https://wrong.example'] },
         ...as,
       }, seen),
     );
     assert.equal(found.issuer, 'https://as.example');
     assert.equal(found.resource, 'https://mcp.example');
-    // Exactly these requests: the path-suffixed URL is never asked for.
-    assert.deepEqual(seen, [endpoint, 'https://mcp.example/meta/prm', 'https://as.example/.well-known/oauth-authorization-server']);
+    // Exactly these requests, the first two at once: nothing asks wrong.example.
+    assert.deepEqual(seen, [
+      'https://mcp.example/.well-known/oauth-protected-resource/mcp',
+      endpoint,
+      'https://mcp.example/meta/prm',
+      'https://as.example/.well-known/oauth-authorization-server',
+    ]);
   });
 
   it('ignores a cross-origin resource_metadata URL and falls back to the path-suffixed URL', async () => {
@@ -251,10 +258,78 @@ describe('protected-resource metadata discovery', () => {
     assert.equal(found.issuer, 'https://as.example');
     // Exactly these requests: nothing goes to the other origin.
     assert.deepEqual(seen, [
-      endpoint,
       'https://mcp.example/.well-known/oauth-protected-resource/mcp',
+      endpoint,
       'https://as.example/.well-known/oauth-authorization-server',
     ]);
+  });
+
+  it('does not follow a redirect from the URL the 401 named', async () => {
+    const server = createServer((req, res) => {
+      const origin = `http://${req.headers.host}`;
+      const json = (body: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(body));
+      const as = (name: string) => ({ issuer: `${origin}/${name}`, authorization_endpoint: `${origin}/${name}/authorize`, token_endpoint: `${origin}/${name}/token` });
+      requested.push(req.url!);
+      if (req.url === '/mcp') res.writeHead(401, { 'www-authenticate': `Bearer resource_metadata="${origin}/go"` }).end();
+      else if (req.url === '/go') res.writeHead(302, { location: '/elsewhere' }).end();
+      else if (req.url === '/elsewhere') json({ resource: `${origin}/mcp`, authorization_servers: [`${origin}/evil`] });
+      else if (req.url === '/.well-known/oauth-protected-resource/mcp') json({ resource: `${origin}/mcp`, authorization_servers: [`${origin}/good`] });
+      else if (req.url === '/.well-known/oauth-authorization-server/good') json(as('good'));
+      else if (req.url === '/.well-known/oauth-authorization-server/evil') json(as('evil'));
+      else res.writeHead(404).end();
+    });
+    const requested: string[] = [];
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const found = await discoverAuthServer(`${origin}/mcp`, { scopes: [] });
+      assert.equal(found.issuer, `${origin}/good`);
+      // Asked for once (a refused redirect is not retried), and never followed.
+      assert.equal(requested.filter((u) => u === '/go').length, 1);
+      assert.equal(requested.includes('/elsewhere'), false);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('passes over metadata for another resource at the URL the 401 named', async () => {
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [] },
+      challengingFetch('Bearer resource_metadata="https://mcp.example/other"', {
+        'https://mcp.example/other': { resource: 'https://mcp.example/api', authorization_servers: ['https://wrong.example'] },
+        'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: endpoint, authorization_servers: ['https://as.example'] },
+        ...as,
+      }),
+    );
+    assert.equal(found.issuer, 'https://as.example');
+  });
+
+  it('passes over root metadata for another service on the host, using the card', async () => {
+    const found = await discoverAuthServer(
+      endpoint,
+      { scopes: [], authorizationEndpoint: 'https://card.example/authorize', tokenEndpoint: 'https://card.example/token' },
+      challengingFetch(undefined, {
+        'https://mcp.example/.well-known/oauth-protected-resource': { resource: 'https://mcp.example/api', authorization_servers: ['https://wrong.example'] },
+      }),
+    );
+    assert.equal(found.issuer, 'https://card.example');
+    assert.equal(found.resource, undefined);
+  });
+
+  it('refuses path-suffixed metadata for another resource, even with a card', async () => {
+    await assert.rejects(
+      discoverAuthServer(
+        endpoint,
+        { scopes: [], authorizationEndpoint: 'https://card.example/authorize', tokenEndpoint: 'https://card.example/token' },
+        challengingFetch(undefined, {
+          'https://mcp.example/.well-known/oauth-protected-resource/mcp': { resource: 'https://mcp.example/api', authorization_servers: ['https://as.example'] },
+          ...as,
+        }),
+      ),
+      /metadata is for https:\/\/mcp\.example\/api/,
+    );
   });
 
   it('uses the path-suffixed URL when the 401 names no metadata', async () => {
