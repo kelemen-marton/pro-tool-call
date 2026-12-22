@@ -21,6 +21,12 @@ export const TOOLS: ReadonlyArray<{ name: string; params: string; summary: strin
   { name: 'forget_agent_conversation', params: 'contextId? | finished?, agent?, site?', summary: 'Remove saved conversations from the list (the agent keeps its tasks).' },
 ];
 
+/** Registered only with an MCP server integration that can take sites, for clients that can ask the user. */
+const SITE_TOOLS: typeof TOOLS = [
+  { name: 'add_site', params: 'agent, label, url, description?, aliases?, tags?', summary: 'Add a named site to an MCP server integration, once you confirm (only where one can take sites and the client can ask you).' },
+  { name: 'remove_site', params: 'agent, site', summary: 'Remove a site added with add_site, and its sign-in, once you confirm.' },
+];
+
 const ENV: ReadonlyArray<[string, string]> = [
   ['PTC_PROFILES', 'profile file (default: <config dir>/integrations.json, or agents.json from before; missing = Rovo only)'],
   ['PTC_CREDENTIALS_DIR', 'saved sign-ins (default: <config dir>/credentials)'],
@@ -41,7 +47,7 @@ const ENV: ReadonlyArray<[string, string]> = [
   ['PTC_INSTALLATION', 'set by the plugin (plugin) and the Claude Desktop extension (extension), for overview (default: plain)'],
   ['PTC_SECRET_*', 'secrets named by profiles (clientSecretEnv, valueEnv)'],
   ['XDG_CONFIG_HOME', 'base of the config dir (default: ~/.config)'],
-  ['A2A_BRIDGE_*', 'the names before the rename; each is read when its PTC_ variable is not set'],
+  ['A2A_BRIDGE_*', 'the names before the rename, read when the PTC_ one is not set (none for PTC_DEFAULT_*; a secret only under the name the profile gives)'],
 ];
 
 /** Widest left column; a longer entry gets a line of its own, with its description on the next line. */
@@ -69,12 +75,12 @@ export function helpText(config?: Config): string {
     ['environments use "<Claude environment>" (<env> | --clear) [--yes]', "[Claude Desktop] choose the environment for sessions started from a Claude Desktop saved environment that sets no PTC_ENV (a PTC_ENV wins, with a warning when they differ; the profile's claudeEnvironments; shown, then written after you confirm; the old file is kept as .bak). Open sessions switch live"],
     ['environments use --session (<env> | --clear) [--session-id <id>]', "[Claude Desktop] choose the environment for this Claude session only, over everything else (found through CLAUDE_CODE_HOST_SESSION_ID; --session-id from a terminal). Its server switches live; /pro-tool-call:environment runs it"],
     ['environments which [--session-id <id>] [--json]', '[Claude Desktop] how the environment of this session is chosen, step by step: session override, PTC_ENV, Claude environment, the Environment option, default, everything'],
-    ['environments apply [<folder>] [--env <env>] [--yes]', "[Claude] write the environment's plugins (its \"plugins\") into the folder's .claude/settings.local.json (enabledPlugins), for Claude Code to load: the environment `which` resolves, or --env; shown, then written after you confirm; the old file is kept as .bak. Then /reload-plugins"],
-    ['login [integration] [--site <host>]', 'sign in ahead of time; --site adds or renews a site'],
+    ['environments apply [<folder>] [--env <env>] [--session-id <id>] [--yes]', "[Claude] write the environment's plugins (its \"plugins\") into the folder's .claude/settings.local.json (enabledPlugins), for Claude Code to load: the environment `which` resolves, or --env; shown, then written after you confirm; the old file is kept as .bak. Then /reload-plugins"],
+    ['login [integration] [--site <host>]', 'sign in ahead of time; --site signs in to one site, and adds it if new (logout --site first to sign in to it again)'],
     ['logout [integration] [--site <host>]', 'forget saved sign-ins (all of the integration\'s sites without --site)'],
     ['sites add <integration> <label> --url <url> [--description <text>] [--alias <a>]... [--tag <t>]...', 'add a named site to a plain MCP integration (saved in the user sites file)'],
     ['sites remove <integration> <label>', 'remove a site added with sites add or add_site, and its sign-in'],
-    ['claude-connectors hide [--all | --keep-exceptions] | show | keep | status', "[Claude] use Pro-Tool-Call's integrations instead of your claude.ai account's connectors (hide), the connectors with Pro-Tool-Call on standby (show), or both (keep); hide --keep-exceptions leaves on the profile's keepConnectors, such as connectors Pro-Tool-Call can't relay (a plain hide keeps the scope of the last one); in Claude Desktop's Code tab, /pro-tool-call:connectors switches the account's connectors too (edits Claude Code's settings.json)"],
+    ['claude-connectors hide [--all | --keep-exceptions] | show | keep | status [--json]', "[Claude] use Pro-Tool-Call's integrations instead of your claude.ai account's connectors (hide), the connectors with Pro-Tool-Call on standby (show), or both (keep); hide --keep-exceptions leaves on the profile's keepConnectors, such as connectors Pro-Tool-Call can't relay (a plain hide keeps the scope of the last one); in Claude Desktop's Code tab, /pro-tool-call:connectors switches the account's connectors too (edits Claude Code's settings.json)"],
     ['claude-connectors list [--json] [--refresh]', "[Claude] the claude.ai connectors and the Claude Code and Claude Desktop MCP servers on this computer, to name in replacesConnectors (the account's connectors as claude mcp list gave them within a day; --refresh lists them again)"],
     ['overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]', "[Claude] every integration Claude Code and Claude Desktop can use here (claude.ai connectors, MCP servers, plugins, skills, Pro-Tool-Call's integrations per installation and environment), how each is reached and whether it is on; --compact keeps one row per service, naming the variant active in each client (read only)"],
     ['help, --help, -h', 'show this help'],
@@ -100,7 +106,7 @@ export function helpText(config?: Config): string {
     '[integration] defaults to the default integration (Rovo without a profile file). <host> is a site such as abc.atlassian.net.',
     '',
     'MCP tools (used from an MCP client such as Claude):',
-    TOOLS.map((t) => `  ${t.name}(${t.params})\n      ${t.summary}`).join('\n'),
+    [...TOOLS, ...SITE_TOOLS].map((t) => `  ${t.name}(${t.params})\n      ${t.summary}`).join('\n'),
     ...(files.length ? ['', 'Files:', table(files)] : []),
     '',
     'Environment:',

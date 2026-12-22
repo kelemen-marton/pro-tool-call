@@ -56,7 +56,8 @@ export const runClaudeMcpList = async (env: NodeJS.ProcessEnv = process.env, bac
   const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claude);
   const [command, args] = viaShell ? [`"${claude}"`, ['mcp', 'list']] : [claude, ['mcp', 'list']];
   // A Pro-Tool-Call server the child starts mustn't list the connectors in turn.
-  const childEnv = { ...env, [NO_REFRESH_VAR]: '1' };
+  // The profile's secrets are no business of its either.
+  const childEnv = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_VARIABLE.test(name))), [NO_REFRESH_VAR]: '1' };
   return new Promise((resolve, reject) => {
     // execFile's own timeout keeps the process running until it fires, so the limit is an unref'd timer of ours.
     const child = execFile(command, args, { cwd: tmpdir(), env: childEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: viaShell }, (err, stdout) => {
@@ -72,6 +73,9 @@ export const runClaudeMcpList = async (env: NodeJS.ProcessEnv = process.env, bac
     }
   });
 };
+
+/** The variables profiles take their secrets from (see local.ts and profiles.ts). */
+const SECRET_VARIABLE = /^(?:PTC_SECRET_|A2A_BRIDGE_SECRET_)/i;
 
 /** Set in the environment of the `claude mcp list` this module runs; a server that sees it doesn't refresh. */
 export const NO_REFRESH_VAR = 'PTC_NO_CONNECTOR_REFRESH';

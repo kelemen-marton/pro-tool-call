@@ -126,8 +126,8 @@ With several active sites, tools take a second argument, `bridge_sites`, except 
 
   ```
   Ran on 2 sites (tag:prod): prod-us, prod-eu.
-  <agent-answer site="prod-us"> ... </agent-answer>
-  <agent-answer site="prod-eu"> ... </agent-answer>
+  <tool-result site="prod-us"> ... </tool-result>
+  <tool-result site="prod-eu"> ... </tool-result>
   ```
 
 - A site that fails gets a section with its error. The result is `isError` only if every site failed.
@@ -328,7 +328,7 @@ What needs a better flow is adding a site, which today means editing the profile
 
 Plain mode forwards text only: other content is dropped with a note, and only tool calls are forwarded. That was right for an experimental bridge to Rovo agents. As a general router it means some connectors can't be fully used through the bridge; a monitoring server's panel images and rendered views, for example, are lost. The router doesn't depend on this, so it is a separate track, planned in [its own design note](full-mcp-forwarding.md). The outline:
 
-1. **All content types in tool results:** images, audio, embedded resources (text and binary) and resource links, plus `structuredContent`. Text stays inside the `<agent-answer>` delimiters; binary content passes through with a MIME allowlist and per-item and per-result size bounds; in a fan-out, each item is labelled with its site. `outputSchema` is not forwarded, because a fan-out result can't match it; `structuredContent` is, keyed by site in a fan-out.
+1. **All content types in tool results:** images, audio, embedded resources (text and binary) and resource links, plus `structuredContent`. Text stays inside the `<tool-result>` delimiters; binary content passes through with a MIME allowlist and per-item and per-result size bounds; in a fan-out, each item is labelled with its site. `outputSchema` is forwarded only for tools that can't fan out, because a fan-out result can't match it; `structuredContent` is, keyed by site in a fan-out.
 2. **Flows during a call:** progress notifications, cancellation (`notifications/cancelled` upstream, not only an aborted request), log messages, and `tools/list_changed` from a site.
 3. **Requests from a site to the client during a call:** elicitation (form and URL mode) and sampling, relayed only when the client supports them, labelled with the agent and site that asks, and opt-in per agent for sampling. Roots are not relayed: a remote server has no use for the user's local folders.
 4. **The other primitives:** resources (list, read, templates, subscriptions), prompts and completions, with names and URIs namespaced per agent and site, so that resource links in results keep working. This is also what interactive UI resources (MCP Apps) need.

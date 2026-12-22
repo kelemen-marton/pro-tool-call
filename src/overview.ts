@@ -230,8 +230,9 @@ export async function collectOverview(
       if (name === APP_NAME) continue;
       const [terminal, app] = [enabledPlugins[`${name}@synced`], enabledPlugins[inlineId(name)]];
       let code: State = terminal === true || (await exists(join(path, '.in_use'))) ? 'on' : '?';
-      if (terminal === false) code = app === false ? 'off' : '?';
-      if (terminal === false && app !== false) halfOff.push(name);
+      // Its @inline entry also counts in a terminal while there is no @synced one.
+      if ((terminal ?? app) === false) code = app === false ? 'off' : '?';
+      if (terminal === false && app !== false) halfOff.push(cleanName(name) ?? '?');
       await pluginContents(path, name, { code, desktop: '?' }, add, isBlocked, options.skills);
     }
   }

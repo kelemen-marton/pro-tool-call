@@ -12,7 +12,7 @@ your MCP client (Claude Code, Claude Desktop, Codex, Cursor, VS Code, Windsurf a
   registration, each with its own sign-in. A tool call runs on the site you name or on several at once, and you can add sites from the chat.
 - **Any agent or MCP server, any protocol.** [A2A](https://a2a-protocol.org) agents become MCP tools, including agents only reachable over MCP.
   Remote and local MCP servers are relayed in full: tools, resources, prompts, MCP Apps views, elicitation and sampling.
-- **Local and safe by default.** Credentials go only to HTTPS endpoints and stay bound to the site they were issued for. Sizes are
+- **Local and safe by default.** Credentials go only to HTTPS endpoints (or loopback ones, for local testing) and stay bound to the site they were issued for. Sizes are
   bounded, and what agents and servers return is kept apart from instructions.
 
 You add these **integrations** in a profile file. One of them, [Atlassian Rovo](https://a2a.atlassian.com/.well-known/agent.json), works out of the box, without one.
@@ -60,7 +60,7 @@ Pro-Tool-Call is an MCP server, and most of it works the same in every MCP clien
 | Works in | Features |
 | --- | --- |
 | **Every MCP client** | The server and all its MCP tools; the profile file and its live reload; environments chosen with `PTC_ENV`, `PTC_DEFAULT_ENV` (a fallback, which the plugin and the extension fill from their Environment option) and `PTC_ENABLED`; sites, sign-ins, local servers; the commands `init`, `integrations`, `instances`, `login`, `logout`, `sites`, `environments [list]`, `help`. Standby also hides the tools in any client, but only Claude's connector modes switch it on. |
-| **Claude Code and Claude Desktop** | Connector modes (`claude-connectors`, the `connectors` prompt, `replacesConnectors`); `overview`, which reads only Claude Code's and Claude Desktop's configuration; the plugin with its SessionStart message and its `/pro-tool-call:connectors` and `/pro-tool-call:environment` commands; the Desktop extension. |
+| **Claude Code and Claude Desktop** | Connector modes (`claude-connectors`, the `connectors` prompt, `replacesConnectors`, `integrations replaces`); `environments apply` (an environment's plugins for a folder); `overview`, which reads only Claude Code's and Claude Desktop's configuration; the plugin with its SessionStart message and its `/pro-tool-call:connectors` and `/pro-tool-call:environment` commands; the Desktop extension. |
 | **Claude Desktop's Code tab** (tested on macOS; Windows and Linux untested) | The environment per saved Claude environment (`claudeEnvironments`, `environments use "<Claude environment>"`), read from the app's internal files, which may change between app versions; the per-session override (`environments use --session`), which needs the session id the Code tab passes (`--session-id` from a terminal); the session's steps in `environments which`. |
 
 `ptc help` marks the commands that depend on Claude.
@@ -126,8 +126,8 @@ that starts on standby doesn't sign in, list tools or start local servers until 
   the mobile app, and `hide` when you're back.
 - **In a terminal**, Claude Code hides the connectors while `ENABLE_CLAUDEAI_MCP_SERVERS` is false in
   `~/.claude/settings.json` (in `$CLAUDE_CONFIG_DIR` if set): `hide` sets it to false, `keep` to true, and `show` removes
-  it. The command changes only that variable, the plugin's entry in `enabledPlugins` and, with `--keep-exceptions`, its
-  own entries in `deniedMcpServers` (see below).
+  it. The command changes only that variable, the plugin's entry in `enabledPlugins` and its own entries in
+  `deniedMcpServers`: connectors with `--keep-exceptions`, and plugins' copies of relayed servers (both below).
 
 **Keeping some connectors.** Some connectors can't be relayed: those the client's vendor serves and signs in with your
 account, such as Claude Docs and Claude Data. List the ones to leave on at the top of the profile file, by the name in
@@ -137,12 +137,12 @@ Claude's **+** menu:
 "keepConnectors": ["Claude Docs", "Claude Data"]
 ```
 
-and hide with `--keep-exceptions` (`--all`, the default, hides every connector; a `hide` without either keeps the last
-one's scope). With an empty or missing `keepConnectors`, `--keep-exceptions` hides every connector, as `--all` does:
+and hide with `--keep-exceptions` (`--all`, the default, hides every connector; a `hide` without either keeps the
+scope of the `hide` in effect). With an empty or missing `keepConnectors`, `--keep-exceptions` hides every connector, as `--all` does:
 
 - **In a terminal**, `ENABLE_CLAUDEAI_MCP_SERVERS` is all-or-nothing, so the command removes it and denies the other
   connectors one by one in `deniedMcpServers` (`{ "serverName": "claude.ai Gmail" }`), from those Claude Code has
-  connected on this computer. It records the entries it writes, and every later mode change removes exactly those,
+  connected on this computer and those it lists for your account. It records the entries it writes, and every later mode change removes exactly those,
   never your own. A connector Claude Code connects later isn't denied until you hide again: the plugin's start-up
   message and `status` name it.
 - **In the Code tab**, which ignores both settings for connectors, the command leaves the kept connectors on when it
@@ -168,7 +168,7 @@ When a session starts or is cleared, the plugin says which mode is in effect; un
 switch to `hide`. If you decline, nothing changes. `ENABLE_CLAUDEAI_MCP_SERVERS` is read only when a terminal session
 starts; in the Code tab the account's switches apply to open sessions too.
 
-**Which connectors to switch.** In Claude Code, `hide` turns off every claude.ai connector. Elsewhere, such as in Claude
+**Which connectors to switch.** In Claude Code, `hide` turns off every claude.ai connector (or all but `keepConnectors`). Elsewhere, such as in Claude
 Desktop's chats, you switch them yourself, and the `connectors` prompt lists the ones each integration takes over: name
 them in its `replacesConnectors`, as they appear in Claude's **+** menu. `overview` also uses it to group a connector with
 the integration that replaces it:
@@ -190,7 +190,7 @@ that wraps the same service behind another URL isn't found: name it yourself. A 
 
 Clients other than Claude Code, such as Claude Desktop's chats, get a **`connectors`** prompt from Pro-Tool-Call (in the
 **+** menu, under the extension) with the same modes. A chat can't reach the account's switches, so the prompt saves the
-mode (and Claude Code's settings, where Claude Code is installed) and lists the connectors for you to switch in the **+**
+mode (and changes Claude Code's settings as the command does, where Claude Code is installed) and lists the connectors for you to switch in the **+**
 menu: off for `hide`, back on for `show`. Pro-Tool-Call follows the new mode in a few seconds, without a restart.
 
 **Claude Desktop**: install the extension, which shows as Pro-Tool-Call with its icon. Download
@@ -212,7 +212,7 @@ the settings empty and make the choices in the profile file, which both read:
 - **Profile file:** empty means `~/.config/pro-tool-call/integrations.json`.
 - **Environment:** empty means the profile's `default` environment, or every integration without one
   (see [Environments](#environments-which-integrations-load-where)). A project's `PTC_ENV` wins over it.
-- **Request logging:** `"logPayloads": true` at the top of the profile file turns it on; an unticked box leaves it on.
+- **Log requests:** `"logPayloads": true` at the top of the profile file turns it on; an unticked box leaves it on.
 
 A setting filled in on one client is then an override for that client only, such as `all` for the environment.
 
@@ -257,19 +257,19 @@ From a checkout: `npm install && npm run build`, then use `node /absolute/path/t
 
 ## Tools
 
-Each tool except `list_agents` takes an optional `agent` parameter. It lists the configured agents and defaults to the default agent.
+Each tool except `list_agents` takes an optional `agent` parameter. It names one of the configured A2A agents and defaults to the default agent; in `list_agent_tasks` and `forget_agent_conversation` it is a filter, and leaving it out means all agents.
 
 | Tool | Purpose |
 | --- | --- |
-| `ask_agent(agent?, target?, message, contextId?, taskId?, skill?, input?, site?)` | Sends a message and waits until the task finishes, needs input, or `PTC_ASK_TIMEOUT_MS` elapses. Returns the answer plus `agent`/`target`/`route`/`skill`/`site`/`organization`/`account`/`contextId`/`taskId`/`trace`. |
+| `ask_agent(agent?, target?, message, contextId?, taskId?, skill?, input?, site?)` | Sends a message (up to 20,000 characters) and waits until the task finishes, needs input, or `PTC_ASK_TIMEOUT_MS` elapses. Returns the answer plus `agent`/`target`/`route`/`skill`/`site`/`organization`/`account`/`note`/`contextId`/`taskId`/`state`/`trace`, those that apply. |
 | `list_agents()` | Lists the configured integrations: A2A agents with their skill names, MCP servers and local servers, each with its sites and sign-in state (the site, and with a site identity provider such as Atlassian, its cloud id, organization and account). Reads saved sign-ins and fetches public agent cards; it never signs in or sends credentials. |
 | `list_agent_tasks(agent?, site?, unfinished?, refresh?, limit?)` | Lists the conversations this client started, newest first, kept across restarts: agent, site, title, `contextId`, and the last task's state, refreshed from the agent where a sign-in exists. |
 | `get_agent_skills(agent?, target?)` | Lists the agent's skills from its card (including an authenticated extended card), with the input schema of skills that take structured input. |
 | `get_agent_task(agent?, target?, site?, taskId, wait?, history?)` | Checks a task that was still running. With `wait: true` it waits until the task finishes or needs input (up to the ask timeout), following the agent's stream where it streams, else polling. With `history: true` it also shows the task's messages, oldest first, as the agent keeps them, plus the agent's current status message when the agent keeps it only there: the newest 50, each cut at 4,000 characters, and together with the answer at most 100k characters. |
 | `cancel_agent_task(agent?, target?, site?, taskId)` | Cancels a running task. |
-| `forget_agent_conversation(agent?, site?, contextId?, finished?)` | Removes saved conversations from `list_agent_tasks`: one by `contextId`, or with `finished: true` every conversation whose last task has ended. Only Pro-Tool-Call's record goes; the agent keeps its tasks. |
+| `forget_agent_conversation(agent?, site?, contextId?, finished?)` | Removes saved conversations from `list_agent_tasks`: one by `contextId`, or with `finished: true` every conversation whose last task has ended, that is lost, or that never had a task. Only Pro-Tool-Call's record goes; the agent keeps its tasks. |
 
-Integrations in [plain MCP mode](#plain-mcp-mode) add their own tools, named `<integration>__<tool>`, and take no A2A messages: the A2A tools list only the A2A agents, and are left out when there are none (`list_agents` stays). Each also has a `<prefix>__connect` tool until its tools are listed (it signs in and lists them), and in clients that can ask the user, `add_site` and `remove_site` add and remove sites (see [Adding sites from the chat or the command line](#adding-sites-from-the-chat-or-the-command-line)).
+Integrations in [plain MCP mode](#plain-mcp-mode) add their own tools, named `<integration>__<tool>`, and take no A2A messages: the A2A tools list only the A2A agents, and are left out when there are none (`list_agents` stays). Each also has a `<prefix>__connect` tool until the tools of all its sites are listed (it signs in and lists them), and for integrations with named sites, in clients that can ask the user, `add_site` and `remove_site` add and remove sites (see [Adding sites from the chat or the command line](#adding-sites-from-the-chat-or-the-command-line)).
 
 To continue a conversation, pass the same `agent` and `contextId`. To answer a task in the `input-required` state, also pass `taskId`.
 
@@ -279,10 +279,10 @@ The agent owns its tasks' lifecycle and is asked for their current state; Pro-To
 
 - **Every conversation it starts is saved**: agent, site, routing (target, tenant, extension), the first 80 characters of the first message as a title (`PTC_SESSION_TITLES=0` turns titles off: conversations are then listed by start time, and titles saved earlier are removed on the next write), and each task's last known state. Follow-ups, `get_agent_task` and `cancel_agent_task` reuse it after a restart too, on the same site only, and `list_agent_tasks` lists them. Each MCP client lists only the conversations it started.
 - **An answer goes to the waiting task**: a message with only the `contextId` of a conversation whose task waits for input (`input-required`, `auth-required`) is sent with that task's `taskId`, after the agent confirms (`GetTask`) that it still waits.
-- **Listing never signs in**: `list_agent_tasks` refreshes states with saved or refreshable credentials only; a site whose sign-in has lapsed is shown as not refreshed.
+- **Listing never signs in**: `list_agent_tasks` refreshes states with saved or refreshable credentials only; a site whose sign-in has lapsed is shown as not refreshed. It shows 20 conversations unless `limit` says otherwise (at most 50) and refreshes up to 10 unfinished tasks among them; with `refresh: false` it shows the saved states.
 - **An ended task is never resumed**: a message naming a task that completed, failed, was canceled or rejected starts a new task in the same conversation, as A2A requires.
 - **Lost conversations are marked**: when the agent no longer knows a task (A2A `TaskNotFound`, e.g. after an app was reinstalled), the conversation is marked lost instead of being retried.
-- **Forgetting is local**: `forget_agent_conversation` removes conversations from the saved list (one by `contextId`, or all finished or lost ones with `finished: true`). A2A has no way to delete a task, so the agent keeps its copy, and a running task keeps running: cancel it first if it should stop. Asking again with a forgotten `contextId` saves the conversation again.
+- **Forgetting is local**: `forget_agent_conversation` removes conversations from the saved list (one by `contextId`, or with `finished: true` all that have ended, are lost or never had a task). A2A has no way to delete a task, so the agent keeps its copy, and a running task keeps running: cancel it first if it should stop. Asking again with a forgotten `contextId` saves the conversation again.
 
 The answer's metadata explains such adjustments in a `note:` line.
 
@@ -317,11 +317,11 @@ ptc login rovo --site abc.atlassian.net
 ptc login rovo --site xyz.atlassian.net
 ```
 
-Choose that site on Atlassian's consent screen. `login` checks that the site exists before opening the browser, then checks the token against it and drops a sign-in for another site. If a saved sign-in of the agent already belongs to the site (for example one made under a mistyped name), `login` reuses it instead of opening the browser. You can also list sites in the profile (`"sites": ["abc.atlassian.net", "xyz.atlassian.net"]`), for example to have them offered before you sign in; such a site signs in on first use. A sign-in made before sites existed counts as its site once the site is known (configured, or confirmed at `login`).
+Choose that site on Atlassian's consent screen. `login` checks that the site exists before opening the browser, then checks the token against it and drops a sign-in for another site. If a saved sign-in of the agent already belongs to the site (for example one made under a mistyped name), `login` reuses it instead of opening the browser. You can also list sites in the profile (`"sites": ["abc.atlassian.net", "xyz.atlassian.net"]`), for example to have them offered before you sign in; such a site signs in on first use. A sign-in made before sites existed counts as its site once the site is known (configured, or confirmed at `login`). To sign in to a site again, with another account for example, run `ptc logout rovo --site <site>` first.
 
 Sites can be custom domains (`login rovo --site jira.acme.com`); each is checked against its own `tenant_info`. A site is identified by its cloud id, so after a rename (or when switching to its custom domain), `login --site <new name>` moves the existing sign-in to the new name without signing in again, and the old name disappears.
 
-`ask_agent` then picks the site from, in order: the `site` parameter (`abc`, `abc.atlassian.net` or a URL), the conversation's site for follow-ups (`contextId`/`taskId`), the only site, or the one configured site named in the message ("Ask Rovo on abc.atlassian.net …"). Otherwise the user is asked: through an MCP elicitation prompt where the client supports it, else the tool returns the list of sites and the model asks. A `site` that only one agent lists also picks that agent.
+`ask_agent` then picks the site from, in order: the `site` parameter (`abc`, `abc.atlassian.net` or a URL), the conversation's site for follow-ups (`contextId`/`taskId`), the only site, or the one configured site named in the message ("Ask Rovo on abc.atlassian.net …"). Otherwise the user is asked: through an MCP elicitation prompt where the client supports it, else the tool returns the list of sites and the model asks. When the default agent has no sites and the message names no target, a `site` that only one agent lists also picks that agent; otherwise pass `agent` too.
 
 If a sign-in turns out to be for another site than the configured one, Pro-Tool-Call refuses to send the message, drops those tokens, and the next call opens the sign-in page again. An earlier single sign-in is moved to the matching site's credentials on first use, so you don't have to sign in again. Integrations without `siteIdentity` keep separate sign-ins per site in the same way, without these checks.
 
@@ -329,7 +329,7 @@ If a sign-in turns out to be for another site than the configured one, Pro-Tool-
 
 A2A has no core field for choosing a skill yet ([a2aproject/A2A#1989](https://github.com/a2aproject/A2A/issues/1989)). Pro-Tool-Call follows the proposed standard, the data-only [Media Type Schemas extension](https://github.com/a2aproject/A2A/issues/2396) (`https://a2a-protocol.org/extensions/media-type-schemas/v1`). With it, an agent card publishes a schema for each structured media type and, per skill, a canonical input mode.
 
-- `get_agent_skills` shows each skill and, where the card declares one, its structured input (and output) media type and schema. Inline schemas are shown; referenced ones are listed by URL and digest, not fetched.
+- `get_agent_skills` shows each skill and, where the card declares one, its structured input (and output) media type and schema. Inline schemas are shown (for one over 8,000 characters, only its size); referenced ones are listed by URL and digest, not fetched.
 - `ask_agent` with `skill` (and, for structured skills, `input`, a JSON object) asks for that skill:
   - **typed**: if the skill has a canonical input mode and the agent speaks v1.0 or later, `input` is sent as a `data` part with that media type, next to the message text. Pro-Tool-Call activates the extension (so the agent can report non-conforming input) and lists the skill's canonical output mode first in `acceptedOutputModes`;
   - **instruction**: otherwise the message starts with `Use your "<name>" skill (id <id>).`, and `input` follows as a JSON block.
@@ -351,7 +351,7 @@ startup), has gone missing, or would leave the running environment with nothing 
 names is gone), the integrations stay as they were and the log says why; the next save is picked up. A file created
 while it runs (`ptc init`) is loaded too. Calls already running finish on the integrations they started on, however long
 their own limits let them run (a call reporting progress, a question to the user, a sign-in), up to an hour. Sign-ins, conversations, cached tool lists and added sites are on disk, so they carry over.
-An integration whose profile the edit left as it was keeps its connections, and its local servers keep running and
+An integration whose profile the edit left as it was keeps its connections (turning `logPayloads` on or off renews them all), and its local servers keep running and
 aren't listed again; one that changed gets new ones, and one that was removed is stopped once its calls have finished.
 Running servers reload up to a second apart, so one edit doesn't start every client's servers at the same moment.
 Resource subscriptions are renewed. A save that changes nothing (a `touch`,
@@ -443,7 +443,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `relay` | With `"mcpMode": "plain"`: `{ sampling, resources, prompts, apps, roots }`. `roots` passes the client's roots to a local server; `sampling` passes the sites' sampling requests on to the client; `resources` forwards the sites' resources and resource templates; `prompts` forwards their prompts; `apps` says where the tools' MCP Apps views go (a prototype): `"if-declared"` (the default) to clients that declare they render them, `"always"` also to clients that don't say except terminal clients (`terminalClients`), `"never"` nowhere; unset or `"if-declared"`, the user is asked once after signing in whether to make it `"always"`. The others are off by default. |
 | `forwardedContent` | With `"mcpMode": "plain"`: `{ mimeTypes }`, image, audio and file types forwarded in results besides the built-in list. Never `text/html` or `image/svg+xml`. |
 | `streaming` | Overrides the card's streaming capability. |
-| `auth` | Defaults to `{ "type": "oauth" }` (discovery, then the published identity or dynamic client registration). Options: `oauth` with optional `clientId`/`clientSecretEnv` (pre-registered client), `clientRegistration` (see [Client identity](#client-identity)), `authorizationEndpoint` + `tokenEndpoint` (skips discovery), `scopes`, `issuer`, `resource`, `authorizeParams`, `redirectUri` (see [Callback URLs](#callback-urls)); `header` (`name` + `valueEnv`); `none`. |
+| `auth` | Defaults to `{ "type": "oauth" }` (discovery, then the published identity or dynamic client registration). Options: `oauth` with optional `clientId`/`clientSecretEnv` (pre-registered client), `clientRegistration` (see [Client identity](#client-identity)), `authorizationEndpoint` + `tokenEndpoint` (skips discovery; `clientSecretEnv` needs them and `clientId`), `scopes`, `issuer`, `resource`, `authorizeParams`, `redirectUri` (see [Callback URLs](#callback-urls)); `header` (`name` + `valueEnv`); `none`. |
 | `quirks.streamDeltasWithoutAppend` | For agents that stream text deltas with `append: false` while the artifact is still open. The A2A spec says such chunks replace the text, so without this flag only the last chunk would remain. The Rovo preset turns it on; it's off for every other profile unless set. When a stream looks like this but the flag is off, Pro-Tool-Call logs a hint and keeps following the spec. |
 | `forbiddenHint` | Advice appended to 403 errors. |
 | `description` | What the integration is for, shown to the model in the server instructions and tool descriptions. |
@@ -451,7 +451,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `defaultTarget` | A target every message to this agent goes to, whatever alias or `target` the message names. See [Enforced default target](#enforced-default-target). |
 | `metadata` | Raw `message.metadata` added to every message to this agent (non-standard; see [Raw metadata](#raw-metadata)). |
 | `siteMetadata` | Raw metadata for one site only, merged over `metadata`. See [Raw metadata](#raw-metadata). |
-| `sites` | Optional: sites (hostnames such as `tenant.example.com`) to sign in to separately; sites signed in to with `login --site` are added automatically. See [Sites](#sites-one-integration-several-sign-ins). |
+| `sites` | Optional, at most 20: sites (hostnames such as `tenant.example.com`) to sign in to separately; sites signed in to with `login --site` are added automatically. See [Sites](#sites-one-integration-several-sign-ins). In plain mode also an object of [named sites](#named-sites-several-instances-of-one-server), each with its own URL. |
 | `siteIdentity` | Optional: `"atlassian"` to check which site each sign-in belongs to, allow bare site names and `{cloudId}`. The Rovo preset sets it. See [Site identity](#sites-one-integration-several-sign-ins). |
 | `tags` | Tags for the whole integration, for [environments](#environments-which-integrations-load-where) and `bridge_sites`. |
 | `defaultSite`, `userSites`, `fanOut` | Plain mode: the site that takes calls naming none; `false` refuses sites the user adds; `false` or `{ include?, exclude? }` for calls to several sites. See [Named sites](#named-sites-several-instances-of-one-server). |
@@ -460,7 +460,7 @@ current integrations. The file's own settings (`logPayloads`, `terminalClients`)
 | `replacesPluginServers` | The plugin servers it replaces, as `<plugin>:<server>`; unset, those with the same URL or local package are found in the plugins' manifests; `[]` for none (see [Registering with a client](#registering-with-a-client)). |
 | `instances` | Local servers: named instances for environments. See [Local servers](#local-servers). |
 
-Top-level keys: `default` (the default A2A agent; without it, `rovo`), `integrations`, `environments`, `claudeEnvironments`, `keepConnectors` (the claude.ai connectors `claude-connectors hide --keep-exceptions` leaves on; see [Registering with a client](#registering-with-a-client)), `terminalClients` and `logPayloads`.
+Top-level keys: `default` (the default A2A agent, not a plain-mode integration; without it, `rovo` if there is one, else the first A2A agent in the file), `integrations`, `environments`, `claudeEnvironments`, `keepConnectors` (the claude.ai connectors `claude-connectors hide --keep-exceptions` leaves on; see [Registering with a client](#registering-with-a-client)), `terminalClients` and `logPayloads`.
 
 Secrets never go in the profile file. `clientSecretEnv` and `valueEnv` name environment variables, and those names must start with `PTC_SECRET_` (or `A2A_BRIDGE_SECRET_`, the prefix from before the rename). That way a hostile profile can't send arbitrary environment secrets to its endpoint.
 
@@ -472,7 +472,7 @@ An A2A agent connects natively (an agent card and a JSON-RPC endpoint) or throug
 
 With `url` instead of `cardUrl`, `endpoint` or `mcpTools`, Pro-Tool-Call works out the rest. It tries, in order:
 
-1. **A static card**, fetched publicly, without credentials or redirects: `url` itself if it ends in `.json`, otherwise `<url>/.well-known/agent-card.json`, then `<url>/.well-known/agent.json`. For a URL with a path, only cards under that path count, never the host's own card: on a shared host (an MCP gateway serving many agents) that would describe someone else's agent. An error status, an HTML page, an SSE stream, non-JSON or a timeout means there's no card there; the URL itself is never fetched with a plain GET (an MCP server may answer with an event stream).
+1. **A static card**, fetched publicly, without credentials or redirects: `url` itself if it ends in `.json`, otherwise `<url>/.well-known/agent-card.json`, then `<url>/.well-known/agent.json`. For a URL with a path, only cards under that path count, never the host's own card: on a shared host (an MCP gateway serving many agents) that would describe someone else's agent. A 4xx status (other than 408 and 429), an HTML page, an SSE stream or anything else that isn't a card means there's no card there. A timeout, a network error, 408, 429 or a 5xx leaves it open: the search stops with an error, without sending credentials anywhere, and the next call tries again. Unless it ends in `.json`, the URL itself is never fetched with a plain GET (an MCP server may answer with an event stream).
 2. **A2A tools over MCP at `url`**, with credentials (the same sign-in discovery as `mcpTools`). Pro-Tool-Call lists the server's tools and uses the one set named `<prefix>send-message<suffix>`, `get-task`, `cancel-task` and `describe` with a shared prefix and suffix; no such set, or several, means there is no agent there (name one with `mcpTools` instead). The card comes from the `describe` tool.
 3. **The binding the card names.** A card that declares the [MCP tools binding](#the-mcp-tools-binding-in-an-agent-card) is reached through the MCP server and tools it names. Otherwise Pro-Tool-Call uses the card's JSON-RPC interface, as with `cardUrl`. URLs in a card may contain `{site}`, and with the profile's `siteIdentity` `{cloudId}`, filled per site as in `endpoint`.
 
@@ -539,7 +539,7 @@ An agent doesn't need an A2A JSON-RPC endpoint of its own. It can sit behind a r
 - **Results.** A tool returns its A2A object (v1.0 by default; `"version": "1.1"` for 1.1 objects) as JSON text or as `structuredContent`. A host's wrapping as `{"content": "<the object as a JSON string>"}` is unwrapped. Errors come back as a result, `{ "error": { "code": "TASK_NOT_FOUND", "message": "…" } }`: A2A's error names (`TASK_NOT_FOUND`, `TASK_NOT_CANCELABLE`, `UNSUPPORTED_OPERATION`, …) and JSON-RPC codes are treated like the matching JSON-RPC errors, so a task the agent no longer knows is marked lost in [saved conversations](#conversations-and-task-lifecycle). Other codes (an agent's own, such as `TASK_ENDED`) are shown as they are.
 - **Polling only.** A tool call is one request and one response, so there is no streaming (`streaming: true` is rejected with `mcpTools`) and no MCP task to wait on: the send tool should return the task at once and do the work in the background.
 - **Only text and ids reach the agent.** Tool arguments carry no `tenant`, `A2A-Extensions` header or data part, so [targets](#addressing-agents-behind-an-endpoint) fall back to their text instruction, typed skill input is sent as text, and `metadata` is sent only when the send tool declares a `metadata` argument (tools usually refuse unknown arguments). Pro-Tool-Call logs each of these once. If the send tool declares `messageId`, each message gets a random one, kept when the message is re-sent after the server drops the MCP session.
-- **Sign-in.** `auth` defaults to OAuth with discovery, as MCP authorization specifies: the MCP server answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`, its protected-resource metadata names the authorization server, and Pro-Tool-Call signs in with its [client identity](#client-identity). The scopes requested are the ones the protected-resource metadata lists, unless `auth.scopes` names others.
+- **Sign-in.** `auth` defaults to OAuth with discovery, as MCP authorization specifies: the MCP server answers `401` with `WWW-Authenticate: Bearer resource_metadata=…`, its protected-resource metadata names the authorization server, and Pro-Tool-Call signs in with its [client identity](#client-identity). The scopes requested are `auth.scopes` if set, else those the agent's card names, else those the protected-resource metadata lists.
 - **MCP.** Pro-Tool-Call speaks MCP over Streamable HTTP (JSON or SSE responses), keeps one MCP session per connection and starts a new one when the server drops it. Requests never follow redirects, responses are size-limited, and a 401 renews the token once, as for A2A endpoints.
 
 ##### The MCP tools binding in an agent card
@@ -653,14 +653,14 @@ With `"mcpMode": "plain"`, Pro-Tool-Call forwards an MCP server's own tools to t
 
   Structured content is forwarded as it is, up to 1 MiB, and also shown as JSON text when there is no text. A tool's output schema is forwarded only when the tool can't [fan out](#calling-several-sites-at-once). Whatever is left out is named, with the reason, in a separate block. A tool error stays an error.
 - **During a call.** These pass through as they would with a direct connection:
-  - **Progress.** If the client asks for progress, the site's progress is passed on, at most 10 updates a second. A call that keeps reporting progress may run up to five request timeouts.
+  - **Progress.** If the client asks for progress, the site's progress is passed on, at most 10 updates a second. A call to one site times out after one request timeout (`PTC_REQUEST_TIMEOUT_MS`) without progress; each update starts that time again. A call to several sites has one request timeout in all.
   - **Cancellation.** Cancelling a call cancels it on the site, and on every site of a fan-out.
   - **Log messages.** Once the client sets a log level (`logging/setLevel`), sites that support logging get the same level, and their messages are passed on with `logger` set to `<integration>/<site>`: at most 20 a second per site, `data` up to 16 KiB.
   - **Tool list changes.** When a site announces that its tools changed, Pro-Tool-Call lists them again (once per 2 seconds) and tells the client.
-  - **Questions to the user (elicitation).** A site's question during a call is passed to the client, prefixed with who asks ("Integration mon, site prod-eu asks: …"); the answer goes back to that site only. Both form and URL mode work, as far as the client supports them, and URLs must be https. While the user answers, the call doesn't time out.
+  - **Questions to the user (elicitation).** A site's question during a call is passed to the client, prefixed with who asks ("Integration mon, site prod-eu asks: …"); the answer goes back to that site only. Both form and URL mode work, as far as the client supports them, and URLs must be https. While the user answers (for up to 10 minutes), a call to one site doesn't time out; a call to several sites keeps its overall limit.
   - **Requests for the client's model (sampling).** Passed on only when the client supports sampling and the integration opts in with `"relay": { "sampling": true }`, since it lets a remote server put text in front of the user's model. The request asks for no context, and its system prompt says which integration and site it comes from.
 
-  Sites are told Pro-Tool-Call supports only what the client supports, and never roots. A site's question outside a call is refused. In a fan-out, the sites' questions are asked one at a time.
+  Sites are told Pro-Tool-Call supports only what the client supports, and never roots, except a [local server](#local-servers) that opts in with `relay.roots`. A site's question outside a call is refused. In a fan-out, the sites' questions are asked one at a time.
 
   A fan-out reports its own progress: how many sites have finished, plus each running site's share where it reports one, out of the number of sites.
 - **Resources and prompts.** Only for integrations that opt in with `"relay": { "resources": true, "prompts": true }`; otherwise the client sees neither.
@@ -684,7 +684,7 @@ With `"mcpMode": "plain"`, Pro-Tool-Call forwards an MCP server's own tools to t
     `"apps": "always"` in the integration's profile forwards them anyway; the user's yes to the question above does not.
   - Results of calls from a view are forwarded like any tool result (text between the untrusted-content delimiters, structured content as it is).
 - **Sign-in and startup.** Once the client has connected (and not while standing by), Pro-Tool-Call shows the last tool list it saw (cached under `<credentials dir>/plain-tools/`, names and schemas only) and refreshes it in the background with saved or refreshable credentials only. Until an integration's tools are listed, a `<prefix>__connect` tool signs in (which may open a browser) and lists them. The client is told when the list changes.
-- **Sites.** With several `sites`, each site's tools are listed separately (from its own server when the MCP URL contains `{site}`, else from the same server under that site's sign-in), and each tool takes a `bridge_site` argument whose values are the sites that offer it; when it is left out and several sites offer the tool, the user is asked. When sites define a tool differently, the first site's definition (in profile order) is used, and the others are left out of that tool's sites and logged. A server tool with its own `bridge_site` argument is not forwarded.
+- **Sites.** With several `sites`, each site's tools are listed separately (from its own server when the MCP URL contains `{site}`, else from the same server under that site's sign-in), and each tool takes a `bridge_site` argument whose values are the sites that offer it; when it is left out and several sites offer the tool, the user is asked. When sites define a tool differently, the first site's definition (in profile order) is used, and the others are left out of that tool's sites and logged. A server tool with its own `bridge_site` or `bridge_sites` argument is then not forwarded.
 - **A2A-only settings** (`streaming`, `targets`, `defaultTarget`, `metadata`, `siteMetadata`) are rejected in plain mode, a target cannot route to a plain agent, and the default agent must be an A2A agent.
 
 #### Named sites: several instances of one server
@@ -735,14 +735,14 @@ With several sites, each tool also takes `bridge_sites`: a list of site labels o
 
 Besides the sites in the profile file, the user can add named sites of their own to a plain-mode integration, for example another region of the same server:
 
-- **From the chat:** `add_site` (integration, label, url, and optionally description, aliases and tags) and `remove_site` (integration, site label or alias). They are offered only to clients that support MCP elicitation, because the user must confirm each change: the confirmation shows the URL and everything that will be saved. After adding, Pro-Tool-Call signs in to the site (this may open a browser window) and lists its tools; the site can then be passed in `bridge_site` or chosen in `bridge_sites` by its tags.
+- **From the chat:** `add_site` (`agent`, the integration; `label`, `url`, and optionally `description`, `aliases` and `tags`) and `remove_site` (`agent`, and `site`, its label or alias). They are offered only to clients that support MCP elicitation, because the user must confirm each change: the confirmation shows the URL and everything that will be saved. After adding, Pro-Tool-Call signs in to the site (this may open a browser window) and lists its tools; the site can then be passed in `bridge_site` or chosen in `bridge_sites` by its tags.
 - **From the command line:** `ptc sites add <integration> <label> --url <url> [--description <text>] [--alias <a>]... [--tag <t>]...` and `sites remove <integration> <label>`. Sign in afterwards with `login <integration> --site <label>`.
 
 Added sites are saved in their own file (`PTC_USER_SITES`, by default `user-sites.json` in Pro-Tool-Call's config folder, mode 0600), never in the profile file, and merged into the profiles at startup and whenever the profile file changes. A running server doesn't see a site added elsewhere (`ptc sites add`, or `add_site` in another session) until then. They are checked like the profile's sites (https URL, label and aliases free among all sites, at most 20 sites) and can't replace or shadow one. The URL must be plain ASCII, written as it is used. If the integration's auth is a header secret or OAuth set up in the profile (a client ID, endpoints or a resource), an added site must be on an origin the profile already names (its URLs, its own sites, or `allowedOrigins`), since it gets that credential; the confirmation names the server and the credential. With OAuth by discovery, any https server can be added. A saved site that no longer fits is skipped with a note in the log. Only added sites can be removed, together with their saved sign-in; a profile's site is left out of an environment instead (`"!mon:stage"`). `"userSites": false` in an integration's profile refuses added sites, for an administrator who ships a fixed list. Environments select added sites by label or tag like any other.
 
 #### Local servers
 
-A plain-mode integration can also be a program on your machine, started over stdio, instead of a URL: `mcpTools` then takes `command`, `args`, `env`, `secretEnv` (each a `PTC_SECRET_*` variable) and `cwd`. Pro-Tool-Call starts it once the client has connected (not while standing by), relays its tools like a remote server's, and stops it, with everything it started, when it exits or a changed profile file replaces it. `list_agents` and `ptc integrations` show the command line each environment runs, with likely credentials hidden (passwords in URLs, the values of flags such as `--token` or `--api-key`); pass secrets with `secretEnv` instead where the server allows it. See `docs/design/local-stdio-servers.md`.
+A plain-mode integration can also be a program on your machine, started over stdio, instead of a URL: `mcpTools` then takes `command`, `args`, `env`, `secretEnv` (each a `PTC_SECRET_*` variable) and `cwd`. Pro-Tool-Call starts it once the client has connected (not while standing by), relays its tools like a remote server's, and stops it, with everything it started, when it exits or a changed profile file replaces it. `list_agents` shows the command line it runs, and `ptc integrations` the one of each environment, with likely credentials hidden (passwords in URLs, the values of flags such as `--token` or `--api-key`); pass secrets with `secretEnv` instead where the server allows it. See `docs/design/local-stdio-servers.md`.
 
 ```json
 {
@@ -811,10 +811,11 @@ integration, remote ones included (without names it asks; `--none` for none):
 ptc integrations replaces grafana "Grafana Cloud"
 ```
 
-`ptc claude-connectors list` shows the candidates. It reads them, without changing anything, from Claude
-Code's `~/.claude.json` (the claude.ai connectors Claude Code has connected, and its MCP servers, yours and each
-project's) and from Claude Desktop's `claude_desktop_config.json` and installed extensions. A claude.ai connector that
-Claude Code has never connected isn't listed: name it as Claude's **+** menu shows it.
+`ptc claude-connectors list` shows the candidates: your account's claude.ai connectors (as `claude mcp list` gave them
+within a day; `--refresh` lists them again), Claude Code's MCP servers (yours and each project's), and those in Claude
+Desktop's `claude_desktop_config.json` and installed extensions. It changes none of these. The question that
+`integrations add` and `integrations replaces` ask lists only the claude.ai connectors Claude Code has already connected:
+name others as Claude's **+** menu shows them.
 
 ```bash
 ptc instances add filesystem inbox -- ~/Downloads
@@ -845,7 +846,7 @@ A project or client environment should load only the integrations and sites it u
 
 | `PTC_ENABLED` | `PTC_ENV` | What loads |
 | --- | --- | --- |
-| unset or `true` | unset | The `default` environment; without one, every integration |
+| unset or `true` | unset | The `default` environment; without one, every integration (unless a Claude environment's entry or the **Environment** option names one, see below) |
 | unset or `true` | a name | That environment |
 | unset or `true` | `all` | Every integration and site, even if there is a `default` environment |
 | unset or `true` | an unknown name | Nothing (a typo should not load the wrong tools) |
@@ -941,7 +942,7 @@ Each row of the full view is one *variant*, one way to reach a service. Its colu
 | Name | the variant's name |
 | Type | A2A agent, A2A agent over MCP, MCP server, skill |
 | Location | remote, local |
-| Connection | `via PTC [<environment>]` (the plugin, the extension or a plain entry; `@ <file>` for another profile file), or `direct:` claude.ai, Claude Code, project, `.mcp.json`, plugin *name*, Desktop, extension, skills folder |
+| Connection | `via PTC [<environment>]` (the plugin, the extension or a plain entry; `@ <file>` for another profile file), or `direct:` claude.ai, Claude Code, project, `.mcp.json`, plugin *name*, Desktop, extension, skills folder, claude.ai skill |
 | Claude Code | on, off, standby, `?` (not known from the files) or `—` (not available there), for the current folder (`--project <folder>` picks another) |
 | Desktop chat | the same, for Claude Desktop's chats |
 
@@ -956,12 +957,15 @@ active at once: their tools are offered twice.
 Each Pro-Tool-Call installation can load another environment. The environment shown comes from:
 - the record a running server keeps in `run/<pid>.json` in the config folder, holding names only and removed when the
   server exits;
-- otherwise, from the installation's own settings (the plugin's and the extension's *environment* option, or a plain
-  entry's `PTC_ENV`), marked `(not running)`.
+- otherwise, the installation's settings: its entry's own `PTC_ENV`; for Claude Code, then a `PTC_ENV` in Claude Code's
+  settings or in this shell; then the plugin's or the extension's **Environment** option. Marked `(not running)`.
 
 What can't be told from the files shows as `?`:
-- **claude.ai connectors:** their switches are your account's, which only the app shows.
-- **Plugins synced from your organization:** they are kept in an undocumented format.
+- **claude.ai connectors:** their switches are your account's, which only the app shows. After `claude-connectors hide`
+  they show as it left them: off, or on for those it kept. One you switch in the app later isn't noticed. Those denied in
+  Claude Code's settings are off for Claude Code.
+- **Plugins synced from your account:** whether Claude loads them is kept in an undocumented form. Those a folder's or
+  your settings switch off both for a terminal and for the Code tab (see *Plugins per environment*) show as off.
 
 On a terminal the table fits the window's width (120 columns when it can't be told), with borders and colour (none with
 `NO_COLOR`). When the full labels don't fit, it uses short ones: `REL` (relayed via Pro-Tool-Call), `DIR` (direct),
@@ -1039,6 +1043,7 @@ A configured route that the card does not advertise is skipped (the log says why
 
 ```json
 "my-awesome-agent": {
+  "cardUrl": "https://agents.example/.well-known/agent-card.json",
   "metadata": { "agentKey": "my-awesome-agent-key" },
   "siteMetadata": {
     "abc.atlassian.net": { "agentId": "…" },
@@ -1086,11 +1091,11 @@ An instruction is only a request to the receiving agent's model; whether Rovo ha
 For an A2A agent, a call goes through these steps; MCP server integrations share the credentials and retries (steps 5 and 6).
 
 1. **Endpoint.** Reads the agent card, or the profile's `endpoint`, to pick the JSON-RPC endpoint and the protocol version (or, with `mcpTools` or the MCP tools binding, calls an MCP server's tools instead; see [Agents reachable as MCP tools](#agents-reachable-as-mcp-tools); with `url`, finds the card first, see [Finding an agent from one URL](#finding-an-agent-from-one-url)) (v0.3, v1.0 or v1.1; later 1.x minors are spoken as 1.1). For v1.1 it sends `A2A-Version: 1.1`, reads the task `timeline` when there is no `history`, uses `generation` to tell task snapshots apart, records `messageUpdate` events, reports a `StreamError` as a failure, and skips stream payloads it does not know.
-2. **OAuth discovery.** For OAuth agents, it reads RFC 9728 protected-resource metadata, then RFC 8414 authorization-server metadata, checking the issuer and resource. If that metadata is missing, it falls back to the card's `securitySchemes`, and to a generic card hint: a client registration endpoint (a URL ending in `/register`) that a card extension names in a `target_url` param, as Atlassian's cards do. A profile can also set the OAuth endpoints directly.
+2. **OAuth discovery.** For OAuth agents, it reads RFC 9728 protected-resource metadata (from the URL the endpoint's 401 names, on the same origin only, else from the well-known URL for its path, else from the origin's), then the authorization server's metadata (RFC 8414, or OpenID Connect discovery), checking the issuer and resource. If that metadata is missing, it falls back to the card's `securitySchemes`, and to a generic card hint: a client registration endpoint (a URL ending in `/register`) that a card extension names in a `target_url` param, as Atlassian's cards do. A profile can also set the OAuth endpoints directly.
 3. **Sign-in.** Picks the client: the profile's pre-registered one, else the published identity or a dynamic registration (see [Client identity](#client-identity)). Then it runs authorization code + PKCE (S256), with a loopback redirect (by default `http://127.0.0.1:33418/callback`; see [Callback URLs](#callback-urls)).
 4. **Streaming.** Uses `message/stream` (SSE) when the agent supports it. Streaming keeps each exchange in one request, which avoids per-conversation limits on asynchronous tasks (Rovo has one) and proxy timeouts. If the stream drops before the task settles, Pro-Tool-Call re-attaches with `SubscribeToTask` (`tasks/resubscribe` in v0.3) up to twice, then follows the task with `GetTask`. Otherwise it sends a non-blocking `message/send` and polls.
 5. **Credentials.** Keeps credentials per integration and site in `~/.config/pro-tool-call/credentials/<integration>[@<site>].json` (mode 0600). They are bound to the issuer, token endpoint and endpoint (A2A or MCP) they were issued for, refreshed automatically, and retried once after a 401.
-6. **Retries.** Reading or cancelling a task and fetching metadata are retried up to 3 times on network errors, 429 and 502–504, with exponential backoff and jitter, honouring `Retry-After`. Sending a message is retried only on 429 (rate limited, normally not processed) with the same `messageId`, so an agent can recognise a duplicate; other failures could repeat an action and are not retried. Token requests are never retried. No retry outlives the request timeout.
+6. **Retries.** Reading or cancelling a task and fetching metadata are tried up to 3 times in all on network errors, 429 and 502–504, with exponential backoff and jitter, honouring a `Retry-After` of up to 10 seconds (a longer one ends the retries). Sending a message, like a call to an MCP server's own tool, is retried only on 429 (rate limited, normally not processed) with the same `messageId`, so an agent can recognise a duplicate; other failures could repeat an action and are not retried. Token requests are never retried. No retry outlives the request timeout.
 7. **Tracing.** Each tool call runs in one [W3C Trace Context](https://www.w3.org/TR/trace-context/) trace: every A2A request carries a `traceparent` with its trace id and a fresh span id, and the answer's metadata shows `trace: <id>`, as do Pro-Tool-Call's log lines. A `traceparent` the MCP client sends in the request's `_meta` is continued.
 8. **Card refresh.** Agent cards are re-read in the background after `PTC_CARD_TTL_MS`, while the current connection keeps serving. A card that now names another endpoint (any other URL, even on the same origin), transport or authorization server is not adopted until Pro-Tool-Call restarts or the integration's profile changes, and a saved sign-in is never replaced without an explicit `login`.
 
@@ -1102,12 +1107,12 @@ Agents and MCP servers may create, edit and delete content with your permissions
 
 ## Configuration (env)
 
-Each variable also works under its name from before the rename (`A2A_BRIDGE_` in place of `PTC_`), which is read when the `PTC_` one isn't set.
+Each variable also works under its name from before the rename (`A2A_BRIDGE_` in place of `PTC_`), which is read when the `PTC_` one isn't set. `PTC_DEFAULT_*` has no older name, and a secret is read only under the name the profile gives it. An empty variable counts as unset. A number must be a positive integer, and a switch `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`; anything else is an error at startup.
 
 | Variable | Default |
 | --- | --- |
-| `XDG_CONFIG_HOME` | `~/.config` (base of the config folder) |
-| `PTC_PROFILES` | `$XDG_CONFIG_HOME/pro-tool-call/integrations.json` (missing file = Rovo only). The plugin and the extension pass their **Profile file** option here and read nothing else, not even `A2A_BRIDGE_PROFILES` |
+| `XDG_CONFIG_HOME` | `~/.config` (base of the config folder). The plugin and the extension ignore one inside the project folder |
+| `PTC_PROFILES` | `$XDG_CONFIG_HOME/pro-tool-call/integrations.json`, or `agents.json` there from before the rename (missing file = Rovo only). The plugin and the extension pass their **Profile file** option here and read nothing else, not even `A2A_BRIDGE_PROFILES` |
 | `PTC_CREDENTIALS_DIR` | `$XDG_CONFIG_HOME/pro-tool-call/credentials` |
 | `PTC_USER_SITES` | `$XDG_CONFIG_HOME/pro-tool-call/user-sites.json` (sites added with `add_site` or `sites add`) |
 | `PTC_CALLBACK_PORT` | `33418` (changing it re-registers dynamically registered clients, and the [published identity](#client-identity) is no longer used) |
@@ -1119,11 +1124,12 @@ Each variable also works under its name from before the rename (`A2A_BRIDGE_` in
 | `PTC_SESSION_TITLES` | on. `0` saves no message text in saved conversations (see [Conversations](#conversations-and-task-lifecycle)) |
 | `PTC_LOG_PAYLOADS` | off. `1` logs every JSON-RPC request (or MCP tool call) sent to an integration; so does `"logPayloads": true` in the profile file. See [Inspecting what is sent](#inspecting-what-is-sent) |
 | `PTC_ENABLED` | `true`. `false` loads no integrations (see [Environments](#environments-which-integrations-load-where)) |
-| `PTC_ENV` | `PTC_DEFAULT_ENV`, else `default` if the profile defines it, else every integration loads; `all` loads every integration and site |
+| `PTC_ENV` | The profile's `claudeEnvironments` entry, else `PTC_DEFAULT_ENV`, else `default` if the profile defines it, else every integration loads; `all` loads every integration and site |
 | `PTC_DEFAULT_ENV`, `PTC_DEFAULT_LOG_PAYLOADS` | unset. Used when `PTC_ENV` or `PTC_LOG_PAYLOADS` isn't set: the plugin and the Claude Desktop extension pass their **Environment** and **Log requests** options here, so a project's own variables still win |
 | `PTC_LOCAL_SERVERS` | off. On Windows, `1` allows local servers (see [Local servers](#local-servers)); elsewhere the profile file's owner decides |
 | `PTC_INSTALLATION` | `plain`. The plugin sets `plugin` and the Claude Desktop extension `extension`, so [`overview`](#overview-every-integration-and-how-it-is-reached) can tell which installation a running server is |
 | `PTC_SECRET_*` | Secrets referenced by profiles |
+| `CLAUDE_CONFIG_DIR` | `~/.claude`. Claude Code's own variable: where Pro-Tool-Call finds its settings and plugins |
 
 ### Inspecting what is sent
 
@@ -1142,7 +1148,7 @@ Set `PTC_LOG_PAYLOADS=1` in the `env` block of Pro-Tool-Call's entry in your MCP
 
 In every MCP client: `ptc [serve]`, `init`, `integrations [list]` (or `agents`), `integrations add …`, `instances add …`, `login [integration] [--site <host>]`, `logout [integration] [--site <host>]` (without `--site`, all of the integration's sign-ins), `sites add|remove …`, `environments [list]`, `help` (also `--help`, `-h`: commands, MCP tools, files and environment variables) and `--version` (`-v`).
 
-With Claude Code and Claude Desktop (see [What works where](#what-works-where)): `integrations replaces <name> [<connector>... | --none]`, `claude-connectors hide|show|keep|status|list` (`--json` for `status` and `list`; the plugin passes `--turned-off` / `--turned-on` connector ids) and `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`.
+With Claude Code and Claude Desktop (see [What works where](#what-works-where)): `integrations replaces <name> [<connector>... | --none] [--yes]`, `claude-connectors hide [--all | --keep-exceptions] | show | keep | status [--json] | list [--json] [--refresh]` (the plugin also passes `--turned-off` / `--turned-on` connector ids), `environments apply [<folder>] [--env <env>] [--session-id <id>] [--yes]` and `overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]`.
 
 With Claude Desktop's Code tab (tested on macOS): `environments use "<Claude environment>" (<env> | --clear) [--yes]`, `environments use --session (<env> | --clear) [--session-id <id>]` and `environments which [--session-id <id>] [--json]` (elsewhere it shows only the generic steps).
 
@@ -1154,7 +1160,7 @@ Up to version 0.5 this project was published as `a2a-bridge-for-mcp-clients`, wi
 
 - **The old package keeps working.** `npx -y a2a-bridge-for-mcp-clients` installs a thin package that runs `pro-tool-call`, and still
   installs the `a2a-bridge` command. npm marks it deprecated; switch your client's entry to `npx -y pro-tool-call` when convenient.
-- **Environment variables:** `PTC_*` replaces `A2A_BRIDGE_*`, but every `A2A_BRIDGE_*` variable is still read when its `PTC_*` one
+- **Environment variables:** `PTC_*` replaces `A2A_BRIDGE_*`, but an `A2A_BRIDGE_*` variable is still read when its `PTC_*` one
   isn't set. Profiles may keep naming secrets `A2A_BRIDGE_SECRET_*`.
 - **Config folder:** `~/.config/pro-tool-call`. Until that exists, Pro-Tool-Call keeps using `~/.config/a2a-bridge-for-mcp-clients`
   (and says so in its log), so your profile file, saved sign-ins and added sites stay. Rename the folder to move over.
@@ -1172,19 +1178,19 @@ npm run pack:mcpb  # build/pro-tool-call-<version>.mcpb, the Claude Desktop exte
 
 The integration test (`test/integration.test.ts`) starts a local A2A agent built on the official `@a2a-js/sdk` and drives Pro-Tool-Call through a real MCP client. It covers streaming and polling, v1.0 and v0.3, follow-ups, timeouts, the delta quirk and its hint, agent routing, skills with typed input, and API-key auth.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the unit tests, the build and an MCP stdio smoke test on Node 22, 24 and 26 on Linux, and on Node 24 on Windows and macOS, and packs and smoke-tests the Claude Desktop extension on Linux and macOS. It runs on every push to `main` and on every pull request. Renovate (`renovate.json`) keeps dependencies and pinned actions up to date and raises vulnerability fixes immediately.
+GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the unit tests, the build and an MCP stdio smoke test on Node 22, 24 and 26 on Linux, and on Node 24 on Windows and macOS, and packs and smoke-tests the Claude Desktop extension on Linux and macOS; it also audits the production dependencies. It runs on every push to `main` and on every pull request. Renovate (`renovate.json`) keeps dependencies and pinned actions up to date and raises vulnerability fixes immediately.
 
 ## Releasing
 
 1. Bump `version` in `package.json`, both versions and the two icon URLs (`…/v<version>/branding/…`) in `server.json`, the version in `package-lock.json` (`npm install` updates it), the `version` in `mcpb/manifest.json` and in `plugin/.claude-plugin/plugin.json` (and the version in its `npx` arguments, and in those of `plugin/commands/connectors.md` and `plugin/commands/environment.md`), and the `version` and `pro-tool-call` dependency in `legacy/package.json` (tests check they match). Date the version's heading in `CHANGELOG.md`.
 2. Merge that to `main`, then tag and push right away: `git tag v<version> && git push origin v<version>`. The plugin marketplace reads `main`, so until npm has the new version, a plugin that updates in between can't start.
-3. The `Release` workflow checks the tag, versions and CHANGELOG, runs the tests, then:
+3. The `Release` workflow checks the tag, versions and CHANGELOG, audits the production dependencies, runs the tests, then:
    - publishes to npm with provenance through trusted publishing (no npm token is stored);
    - publishes `server.json` to the MCP Registry, logging in with GitHub's OIDC token;
    - creates the GitHub release from the CHANGELOG section, with the Claude Desktop extension
      (`pro-tool-call-<version>.mcpb`, built by `npm run pack:mcpb`) attached.
 
-It skips any step whose result already exists, so a failed run can be re-run.
+A failed run can be re-run: it skips npm if the version is there, and attaches the extension again to a GitHub release that exists. Only the MCP Registry step has no such check, and the registry takes a version once.
 
 The rename release (0.6.0) also renamed the repository and deprecated `a2a-bridge-for-mcp-clients`; see [legacy/README.md](legacy/README.md).
 

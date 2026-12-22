@@ -280,6 +280,15 @@ export async function recordConnectors(
   return true;
 }
 
+/**
+ * Saves only the mode, where Claude Code's settings can't follow it: what the last run wrote there stays recorded, so
+ * a later one can still take it back.
+ */
+export async function recordMode(mode: ConnectorsMode, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const { scope = 'all', kept, denied, deniedPlugins } = await readRecord(connectorsRecordFile(env));
+  await recordConnectors(mode, [], [], env, { scope, kept: mode === 'hide' ? kept : [], denied, deniedPlugins });
+}
+
 /** For `hide --keep-exceptions`: the connectors to keep on, and those Claude Code knows (to deny the rest). */
 export interface KeepExceptions {
   keep: readonly string[];
@@ -425,7 +434,7 @@ export async function claudeConnectorsCommand(args: string[], env: NodeJS.Proces
     candidates.splice(listed.size, 0, ...more);
     if (extra.includes('--json')) return JSON.stringify(candidates);
     return candidates.length
-      ? `Connectors and MCP servers on this computer, for replacesConnectors (claude.ai ones as far as Claude Code has connected them):\n${numberedCandidates(candidates)}`
+      ? `Connectors and MCP servers on this computer, for replacesConnectors (claude.ai ones as Claude Code knows them):\n${numberedCandidates(candidates)}`
       : "No connectors or MCP servers found in Claude Code's or Claude Desktop's files; use the names in Claude's + menu.";
   }
   if (!['hide', 'show', 'keep', 'status'].includes(action)) throw new Error(USAGE);

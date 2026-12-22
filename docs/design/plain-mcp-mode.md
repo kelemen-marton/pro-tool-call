@@ -1,6 +1,6 @@
 # Design note: plain MCP mode for agents behind an MCP server
 
-Status: implemented in 0.4.0.
+Status: implemented in 0.4.0. Later notes replace parts of it: results, progress, elicitation, sampling, resources and prompts are described in [forwarding all of MCP](full-mcp-forwarding.md).
 
 ## Three ways to reach an agent
 
@@ -30,7 +30,7 @@ Add one setting for agents behind an MCP server:
 - `"mcpMode": "a2a"` (default): today's behaviour. The agent is reached through the A2A tools, over its A2A tools on the MCP server.
 - `"mcpMode": "plain"`: the bridge acts as an MCP proxy for this agent. It exposes the server's own tools under prefixed names, and the agent no longer appears in the A2A tools.
 
-It is one setting with two values, not two flags, so "both" and "neither" can't be configured. Switching means editing the profile and restarting the MCP client.
+It is one setting with two values, not two flags, so "both" and "neither" can't be configured. Switching means editing the profile.
 
 `mcpMode` applies to a profile with `mcpTools`, or a `url` or `cardUrl` whose card names the MCP tools binding. On a profile that reaches the agent over JSON-RPC (an `endpoint`, or a card without the binding), `mcpMode` is an error.
 
@@ -124,7 +124,7 @@ This is separate from the README section on agents that offer A2A tools next to 
 
 ## Testing
 
-- Unit tests: name prefixing and the 64-character limit, include and exclude filters, the 100-tool cap, hiding of the A2A set, `bridge_site` values per tool, the first-site rule for differing definitions, description cutting, schema size limits, dropping non-text content with a note, the error for `mcpMode` on a JSON-RPC agent, and the error for `forwardedTools` without `"mcpMode": "plain"`.
+- Unit tests: name prefixing and the 64-character limit, include and exclude filters, the 256-tool cap, hiding of the A2A set, `bridge_site` values per tool, the first-site rule for differing definitions, description cutting, schema size limits, dropping non-text content with a note, the error for `mcpMode` on a JSON-RPC agent, and the error for `forwardedTools` without `"mcpMode": "plain"`.
 - Integration test: the existing MCP tools fixture agent, connected once with `"mcpMode": "a2a"` and once with `"mcpMode": "plain"`, through the same bridge and a real MCP client. A second fixture site with a different tool list covers `bridge_site`. This replaces the separate plain MCP test client.
 
 ## Alternatives considered
@@ -138,6 +138,6 @@ This is separate from the README section on agents that offer A2A tools next to 
 ## Settings
 
 - `mcpMode`: `"a2a"` (default) or `"plain"`. Only for agents behind an MCP server.
-- `forwardedTools`: `{ include?, exclude?, prefix? }`. Only with `"mcpMode": "plain"`.
+- `forwardedTools`: `{ include?, exclude?, prefix?, max? }`. Only with `"mcpMode": "plain"`.
 
 No open questions remain.

@@ -2,8 +2,9 @@ name: Release
 
 # Publishes a tagged version: npm (trusted publishing with provenance, no
 # stored token), the official MCP Registry (GitHub OIDC login), and a GitHub
-# release with the CHANGELOG section. Safe to re-run: steps whose result
-# already exists are skipped.
+# release with the CHANGELOG section. A failed run can be re-run: npm is skipped
+# when it has the version, and an existing GitHub release gets the bundle again;
+# the registry step has no such check, and the registry takes a version once.
 on:
   push:
     tags: ['v*.*.*']

@@ -61,7 +61,7 @@ The later level wins: an agent's setting holds in every environment that loads i
 ```
 
 - The model names in this note's examples are illustrative; each client documents its own.
-- An environment is today a string of selectors. To carry settings it may also be an object, with the same string in `select`; the string form stays valid and means the same.
+- An environment is a string of selectors, or an object with the same string in `select`; these settings would go in the object.
 - Model names differ by client, so `model` is either one string, used for every client, or a map from client to name. A client missing from the map inherits the level above. A missing model means the agent file sets none, and the client uses the session's model.
 - `effort` is one value for all clients (`low`, `medium`, `high`, …), or a map like `model` for a level only one client has (`max`, `ultra`).
 - Values are passed through as written. The bridge checks only that they are short strings without newlines, so a new model name needs no release. Whether a model supports an effort level is the client's call.
@@ -191,7 +191,7 @@ Worth an experiment once the clients in use support it. A remote A2A agent is al
 
 Budgets the server can enforce in every client, and arguably the larger saving:
 
-- a per-agent cap on forwarded tools in plain mode, since every definition sits in the context on every turn;
+- a per-agent cap on forwarded tools in plain mode, since every definition sits in the context on every turn (done: 256 by default, `forwardedTools.max`);
 - per-agent or per-tool limits on result size, with a note when a result is cut.
 
 ## Tests, when implemented

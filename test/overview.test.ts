@@ -208,6 +208,7 @@ describe('overview', () => {
     assert.deepEqual(await states({}), ['on', 'on', false]);
     assert.deepEqual(await states({ 'warehouse@synced': false, 'data@market': false }), ['?', 'off', true]);
     assert.deepEqual(await states({ 'warehouse@synced': false, 'warehouse@inline': false }), ['off', 'on', false]);
+    assert.deepEqual(await states({ 'warehouse@inline': false }), ['off', 'on', false]);
   });
 
   it('says when a running server will start differently, after the mode changed', async () => {
