@@ -10,7 +10,7 @@ import type { Stats } from 'node:fs';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
 import { setting } from './config.ts';
-import { holdSecrets } from './secrets.ts';
+import { holdSecret } from './secrets.ts';
 
 /** One line of a command: no NUL bytes, which can't be passed to a program. */
 const commandText = (max: number) =>
@@ -288,7 +288,7 @@ export function childEnvironment(run: LocalRun, source: NodeJS.ProcessEnv = proc
     if (!SECRET_ENV.test(from)) throw new Error(`Secrets must come from PTC_SECRET_* (or A2A_BRIDGE_SECRET_*) variables, not ${from}`);
     const value = source[from];
     if (!value) throw new Error(`Environment variable ${from} is not set (needed for ${name})`);
-    holdSecrets(value);
+    holdSecret(value);
     out[name] = value;
   }
   return out;

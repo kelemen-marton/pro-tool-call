@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { isV1, type Endpoint, type ProtocolVersion } from './card.ts';
 import { assertSecureUrl, HttpError, parseJson, readTextLimited, sameOrigin, type FetchFn } from './http.ts';
+import { hideSecrets } from './secrets.ts';
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
 import { oneLine } from './text.ts';
 import { currentTrace, traceparent } from './trace.ts';
@@ -907,7 +908,7 @@ export function payloadLine(
   method: string,
   target: { url: string; params: Record<string, unknown>; headers: Record<string, string> },
 ): string {
-  const json = JSON.stringify({ method, url: withoutQuery(target.url), headers: target.headers, params: target.params });
+  const json = hideSecrets(JSON.stringify({ method, url: withoutQuery(target.url), headers: target.headers, params: target.params }));
   const body = json.length > PAYLOAD_LOG_LIMIT ? `${json.slice(0, PAYLOAD_LOG_LIMIT)}… (${json.length - PAYLOAD_LOG_LIMIT} more characters)` : json;
   return `${label} request: ${body}`;
 }

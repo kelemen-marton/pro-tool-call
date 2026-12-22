@@ -4,7 +4,7 @@ import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:
 import { dirname } from 'node:path';
 import { log } from './log.ts';
 import { errorMessage } from './http.ts';
-import { holdSecrets } from './secrets.ts';
+import { holdTokens } from './secrets.ts';
 import type { SiteIdentity } from './sites.ts';
 
 export interface ClientRegistration {
@@ -229,4 +229,4 @@ export class AuthStore extends PrivateJsonFile<StoredAuth> {
 
 /** Every credential passes through its file, so holding them here covers all sign-ins. */
 const hold = (auth: StoredAuth | undefined): void =>
-  holdSecrets(auth?.client?.clientSecret, auth?.tokens?.accessToken, auth?.tokens?.refreshToken);
+  holdTokens(auth?.client?.clientSecret, auth?.tokens?.accessToken, auth?.tokens?.refreshToken);

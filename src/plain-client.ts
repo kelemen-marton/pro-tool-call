@@ -52,7 +52,7 @@ import { log } from './log.ts';
 import { APP_NAME, DISPLAY_NAME, VERSION } from './meta.ts';
 import type { ToolMap } from './mcp-tools.ts';
 import { DEFAULT_RETRY, withRetries, type RetryPolicy } from './retry.ts';
-import { hideSecrets, hideSecretsIn } from './secrets.ts';
+import { hideSecretsIn, hideSecretsInError } from './secrets.ts';
 import { oneLine } from './text.ts';
 import { linkSignals } from './abort.ts';
 import { currentTrace, traceparent } from './trace.ts';
@@ -257,7 +257,7 @@ function asHttpError(err: unknown, url: string): unknown {
     return new HttpError(url, err.code, err.message.replace(/^Streamable HTTP error: (Error POSTing to endpoint: )?/, ''));
   }
   if (err instanceof Error) {
-    err.message = hideSecrets(err.message);
+    hideSecretsInError(err);
     // In place, so the SDK's own kinds of error keep their class.
     if (err instanceof McpError) Object.assign(err, { data: hideSecretsIn(err.data) });
   }
@@ -509,7 +509,10 @@ export class PlainMcpClient {
       client.setRequestHandler(CreateMessageRequestSchema, (request, extra) => this.#relayed('a request for the model', (relay) => relay.sample(request.params, extra.signal)));
     }
     // The SDK reports a failed standing stream here; the next call starts again if needed.
-    client.onerror = (err) => log(`${this.#label}: ${oneLine(err.message, 300)}`);
+    client.onerror = (err) => {
+      hideSecretsInError(err);
+      log(`${this.#label}: ${oneLine(err.message, 300)}`);
+    };
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       this.#listed = undefined;
       this.#events.toolsChanged?.();

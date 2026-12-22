@@ -20,6 +20,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { childEnvironment, describeRun, fillRun, usesWorkspaceFolder, type LocalRun } from './local.ts';
 import { log } from './log.ts';
 import { DISPLAY_NAME } from './meta.ts';
+import { hideSecretsInCut, hideSecretsInError } from './secrets.ts';
 
 /** A stderr line kept at most, in bytes; the rest of the line is dropped. */
 export const MAX_STDERR_LINE_BYTES = 4 * 1024;
@@ -141,8 +142,8 @@ export class LineSplitter {
   }
 }
 
-/** Passes on at most `perSecond` lines each second, and says how many were dropped. */
-export function rateLimited(perSecond: number, out: (line: string) => void, now: () => number = Date.now): (line: string) => void {
+/** Passes on at most `perSecond` lines each second, and says how many were dropped. A line given as a function is made only if passed on. */
+export function rateLimited(perSecond: number, out: (line: string) => void, now: () => number = Date.now): (line: string | (() => string)) => void {
   let second = -1;
   let count = 0;
   let dropped = 0;
@@ -156,7 +157,7 @@ export function rateLimited(perSecond: number, out: (line: string) => void, now:
     }
     if (count < perSecond) {
       count++;
-      out(line);
+      out(typeof line === 'string' ? line : line());
     } else dropped++;
   };
 }
@@ -265,6 +266,7 @@ export class LocalProcessTransport implements Transport {
         messages = reader.push(chunk);
       } catch (err) {
         broken = true;
+        hideSecretsInError(err as Error);
         this.#failure = `it broke the protocol: ${(err as Error).message}`;
         this.onerror?.(new Error(`${this.#opts.label}: ${(err as Error).message}; stopping it`));
         void this.close();
@@ -274,7 +276,7 @@ export class LocalProcessTransport implements Transport {
     });
 
     const limited = rateLimited(MAX_STDERR_LINES_PER_SECOND, (line) => this.#log(`${this.#opts.label} (stderr): ${line}`), this.#opts.now);
-    const stderr = new LineSplitter(MAX_STDERR_LINE_BYTES, (line, cut) => limited(cut ? `${line} …(cut)` : line));
+    const stderr = new LineSplitter(MAX_STDERR_LINE_BYTES, (line, cut) => limited(cut ? () => `${hideSecretsInCut(line)} …(cut)` : line));
     child.stderr!.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.stderr!.on('end', () => stderr.end());
     // Writing to a server that has exited fails here as well as in send().

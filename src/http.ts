@@ -104,7 +104,7 @@ async function readJson<T>(res: Response, url: string): Promise<T> {
   return parseJson<T>(text, url);
 }
 
-/** A short code from a sign-in server (`invalid_grant`, `mac`): letters, `_` and `-` only, so never a token. */
+/** A short code from a sign-in server (`invalid_grant`, `mac`): letters, `_` and `-` only, unlike tokens. */
 export function plainCode(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z][A-Za-z_-]{0,49}$/.test(value) ? value : undefined;
 }

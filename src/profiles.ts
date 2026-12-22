@@ -8,7 +8,7 @@ import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { constants as fsConstants, type Stats } from 'node:fs';
 import { dirname } from 'node:path';
 import { UNSAFE_NAME_CHARS } from './text.ts';
-import { holdSecrets } from './secrets.ts';
+import { holdSecret } from './secrets.ts';
 import { z } from 'zod';
 import { cachedAccountConnectors, withDetectedConnectors } from './account-connectors.ts';
 import { assertSecureUrl } from './http.ts';
@@ -1445,6 +1445,6 @@ export function readSecret(envName: string, env: NodeJS.ProcessEnv = process.env
   if (!isSecretEnv(envName)) throw new Error(`Secrets must come from ${SECRET_ENV_PREFIX}* (or ${LEGACY_SECRET_ENV_PREFIX}*) variables`);
   const value = env[envName];
   if (!value) throw new Error(`Environment variable ${envName} is not set`);
-  holdSecrets(value);
+  holdSecret(value);
   return value;
 }
