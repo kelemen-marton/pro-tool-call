@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pro-Tool-Call has a published OAuth identity (a Client ID Metadata Document at `https://frontesa.io/pro-tool-call/client.json`) and uses it for new sign-ins where the authorization server supports it, instead of registering a client. The MCP authorization spec now prefers this and deprecates dynamic client registration. If the document can't be fetched or doesn't list the callback URL, Pro-Tool-Call registers dynamically as before. Existing sign-ins are unchanged. `auth.clientRegistration: "dynamic"` always registers; to use your own document, set its URL as `clientId`.
+
+### Security
+
+- An authorization response without its issuer (`iss`) is refused when the server's metadata says it always includes it (RFC 9207), so a code can't be passed off as another server's.
+
 ## [0.17.3] - 2026-12-22
 
 ### Security

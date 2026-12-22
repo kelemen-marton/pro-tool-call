@@ -60,8 +60,13 @@ const RESERVED_AUTHORIZE_PARAMS = [
 const OAuthAuth = z
   .object({
     type: z.literal('oauth'),
-    /** Pre-registered client; without it the bridge uses dynamic client registration. */
+    /** Pre-registered client, or the URL of your own Client ID Metadata Document. */
     clientId: z.string().min(1).max(200).optional(),
+    /**
+     * Without `clientId`: `auto` uses Pro-Tool-Call's published identity where the server supports Client ID
+     * Metadata Documents, else dynamic client registration; `dynamic` always registers.
+     */
+    clientRegistration: z.enum(['auto', 'dynamic']).optional(),
     clientSecretEnv: secretEnv.optional(),
     scopes: z.array(z.string().min(1).max(200)).max(50).optional(),
     /** Set both endpoints to skip RFC 9728/8414 discovery. */
@@ -99,6 +104,7 @@ const OAuthAuth = z
   })
   .strict()
   .refine((a) => !a.clientSecretEnv || a.clientId, { message: 'clientSecretEnv requires clientId' })
+  .refine((a) => !a.clientRegistration || !a.clientId, { message: 'clientRegistration has no effect with clientId: set one of them' })
   // A client secret only goes to a token endpoint the profile names, never to a discovered one.
   .refine((a) => !a.clientSecretEnv || (a.authorizationEndpoint && a.tokenEndpoint), {
     message: 'clientSecretEnv requires authorizationEndpoint and tokenEndpoint',
@@ -935,7 +941,7 @@ export function newUserSite(profile: Integration, label: string, input: unknown)
 /**
  * The credential a site without auth of its own takes from its agent, described for the user; undefined
  * when it takes none. Header secrets and OAuth set up in the profile (a client, endpoints or a resource)
- * are the agent's; OAuth by discovery and dynamic registration is a new sign-in for each server.
+ * are the agent's; OAuth by discovery, without a client of the profile's own, is a new sign-in for each server.
  */
 export function inheritedCredential(profile: Pick<Integration, 'auth'>): string | undefined {
   const { auth } = profile;

@@ -1,6 +1,7 @@
 /**
  * A minimal OAuth 2.1 authorization server for end-to-end tests: RFC 8414
- * metadata, RFC 7591 dynamic client registration, an auto-approving
+ * metadata, RFC 7591 dynamic client registration, Client ID Metadata
+ * Documents (when `documents` is given), an auto-approving
  * authorization endpoint (PKCE S256, `state`, RFC 9207 `iss`), and a token
  * endpoint that checks PKCE and rotates refresh tokens.
  */
@@ -39,7 +40,8 @@ async function body(req: IncomingMessage): Promise<string> {
   return text;
 }
 
-export async function startMockAuthServer(): Promise<MockAuthServer> {
+/** `documents` stands in for the server's fetch of a client id URL; giving it advertises the support. */
+export async function startMockAuthServer({ documents }: { documents?: Record<string, unknown> } = {}): Promise<MockAuthServer> {
   const clients = new Map<string, Client>();
   const codes = new Map<string, Grant>();
   const accessTokens = new Set<string>();
@@ -76,6 +78,7 @@ export async function startMockAuthServer(): Promise<MockAuthServer> {
           code_challenge_methods_supported: ['S256'],
           token_endpoint_auth_methods_supported: ['none'],
           authorization_response_iss_parameter_supported: true,
+          ...(documents ? { client_id_metadata_document_supported: true } : {}),
         });
         return;
       }
@@ -93,7 +96,9 @@ export async function startMockAuthServer(): Promise<MockAuthServer> {
       }
       if (req.method === 'GET' && url.pathname === '/authorize') {
         const p = url.searchParams;
-        const client = clients.get(p.get('client_id') ?? '');
+        const clientId = p.get('client_id') ?? '';
+        const doc = documents?.[clientId] as { client_id: string; redirect_uris: string[] } | undefined;
+        const client = doc?.client_id === clientId ? { redirectUris: doc.redirect_uris } : clients.get(clientId);
         const redirectUri = p.get('redirect_uri') ?? '';
         if (!client || !client.redirectUris.includes(redirectUri)) {
           res.writeHead(400).end('unknown client or redirect_uri');

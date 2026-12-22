@@ -27,4 +27,5 @@
 - Response and stream sizes stay bounded.
 - Agent output is untrusted content: keep it clearly delimited in tool results.
 - Deviations from the A2A spec are opt-in quirks per agent profile, never global behaviour.
+- `oauth/client.json` is the public client identity; servers tie consent to its URL and callbacks. Don't change either without asking, and publish a changed document before releasing code that relies on it.
 - Profile secrets come only from `PTC_SECRET_*` (or, from before the rename, `A2A_BRIDGE_SECRET_*`) environment variables and are never persisted.

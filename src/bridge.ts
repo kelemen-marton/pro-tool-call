@@ -422,6 +422,7 @@ export async function connect(
       callbackPort: config.callbackPort,
       loginTimeoutMs: config.loginTimeoutMs,
       authorizeParams: auth.authorizeParams ?? {},
+      ...(auth.clientRegistration ? { clientRegistration: auth.clientRegistration } : {}),
       ...(auth.clientId
         ? {
             staticClient: {

@@ -1,6 +1,7 @@
 /**
- * OAuth 2.0 for A2A agents and MCP servers: RFC 9728 / RFC 8414 discovery, RFC 7591
- * dynamic client registration, authorization code + PKCE (S256) through a
+ * OAuth 2.0 for A2A agents and MCP servers: RFC 9728 / RFC 8414 discovery, the
+ * published client identity (Client ID Metadata Document) or RFC 7591 dynamic
+ * client registration, authorization code + PKCE (S256) through a
  * loopback redirect, and refresh-token renewal.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -9,6 +10,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CardOAuthHints } from './card.ts';
+import { CLIENT_METADATA_URL, publishedIdentityCovers } from './client-identity.ts';
 import { assertNoDowngrade, assertSecureUrl, errorMessage, getJson, plainCode, postForm, postJson, type FetchFn } from './http.ts';
 import { log } from './log.ts';
 import { DISPLAY_NAME } from './meta.ts';
@@ -159,6 +161,9 @@ interface AuthServerMetadata {
   token_endpoint?: string;
   registration_endpoint?: string;
   code_challenge_methods_supported?: string[];
+  token_endpoint_auth_methods_supported?: string[];
+  client_id_metadata_document_supported?: boolean;
+  authorization_response_iss_parameter_supported?: boolean;
 }
 
 export interface AuthServer {
@@ -167,6 +172,12 @@ export interface AuthServer {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
+  /** The server takes the URL of a Client ID Metadata Document as the client id. */
+  metadataDocuments?: true;
+  /** The server lists its token endpoint's authentication methods, without `none`. */
+  noPublicClients?: true;
+  /** RFC 9207: the server says its authorization responses always name it (`iss`). */
+  namesIssuer?: true;
   /** RFC 8707 resource indicator, when the protected resource names one. */
   resource?: string;
   scopes: string[];
@@ -257,6 +268,8 @@ export async function discoverAuthServer(
   assertNoDowngrade(tokenEndpoint, endpointUrl, 'Token endpoint');
   if (registrationEndpoint) assertNoDowngrade(registrationEndpoint, endpointUrl, 'Registration endpoint');
 
+  const authMethods = meta?.token_endpoint_auth_methods_supported;
+
   const scopes = scopeOverride?.length
     ? scopeOverride
     : hints.scopes.length
@@ -268,6 +281,9 @@ export async function discoverAuthServer(
     authorizationEndpoint,
     tokenEndpoint,
     registrationEndpoint,
+    ...(meta?.client_id_metadata_document_supported === true ? { metadataDocuments: true as const } : {}),
+    ...(Array.isArray(authMethods) && !authMethods.includes('none') ? { noPublicClients: true as const } : {}),
+    ...(meta?.authorization_response_iss_parameter_supported === true ? { namesIssuer: true as const } : {}),
     resource: prm?.resource,
     scopes,
   };
@@ -388,16 +404,19 @@ export function isLoopbackRedirect(uri: string): boolean {
 /**
  * Checks an authorization response (the callback URL's query): `state` must
  * match (constant time), `iss` must be the expected issuer when present
- * (RFC 9207), and there must be a code and no error.
+ * (RFC 9207) and may only be missing if the server doesn't promise it
+ * (`issuerRequired`), and there must be a code and no error.
  */
 export function readAuthorizationResponse(
   url: URL,
   expectedState: string,
   expectedIssuer?: string,
+  issuerRequired = false,
 ): { code: string } | { error: string } | undefined {
   if (!safeEqual(url.searchParams.get('state'), expectedState)) return undefined;
   const iss = url.searchParams.get('iss');
   if (iss !== null && expectedIssuer !== undefined && !sameIssuer(iss, expectedIssuer)) return { error: `issuer mismatch (${iss})` };
+  if (iss === null && issuerRequired) return { error: 'the response does not name its issuer, although the server says it always does' };
   const error = url.searchParams.get('error');
   if (error) return { error: `${error} ${url.searchParams.get('error_description') ?? ''}`.trim() };
   const code = url.searchParams.get('code');
@@ -409,7 +428,7 @@ export async function startCallbackServer(
   expectedState: string,
   timeoutMs: number,
   expectedIssuer?: string,
-  { host = '127.0.0.1', path = '/callback' }: { host?: string; path?: string } = {},
+  { host = '127.0.0.1', path = '/callback', issuerRequired = false }: { host?: string; path?: string; issuerRequired?: boolean } = {},
 ): Promise<Callback> {
   const listen = (server: ReturnType<typeof createServer>, address: string, p: number): Promise<void> =>
     new Promise<void>((resolve, reject) => {
@@ -462,7 +481,7 @@ export async function startCallbackServer(
 
   const onRequest: Parameters<typeof createServer>[1] = (req, res) => {
     const url = new URL(req.url ?? '/', redirectUri);
-    const response = req.method === 'GET' && url.pathname === path ? readAuthorizationResponse(url, expectedState, expectedIssuer) : undefined;
+    const response = req.method === 'GET' && url.pathname === path ? readAuthorizationResponse(url, expectedState, expectedIssuer, issuerRequired) : undefined;
     if (!response) {
       res.writeHead(404).end();
       return;
@@ -495,7 +514,7 @@ export const signInPrompt: { paste?: (question: string, signal: AbortSignal) => 
  * the configured URL (the page itself may not exist); the user pastes that
  * address, and its query is checked like a loopback callback's.
  */
-function pastedCallback(redirectUri: string, expectedState: string, timeoutMs: number, expectedIssuer?: string): Callback {
+function pastedCallback(redirectUri: string, expectedState: string, timeoutMs: number, expectedIssuer?: string, issuerRequired = false): Callback {
   const ask = signInPrompt.paste;
   if (!ask) {
     const code = Promise.reject(
@@ -526,7 +545,7 @@ function pastedCallback(redirectUri: string, expectedState: string, timeoutMs: n
     if (url.origin !== expected.origin || url.pathname !== expected.pathname) {
       throw new Error(`That address is not the callback ${redirectUri}`);
     }
-    const response = readAuthorizationResponse(url, expectedState, expectedIssuer);
+    const response = readAuthorizationResponse(url, expectedState, expectedIssuer, issuerRequired);
     if (!response) throw new Error('That address belongs to another sign-in attempt (state does not match)');
     if ('error' in response) throw new Error(`Authorization failed: ${response.error}`);
     return response.code;
@@ -581,8 +600,10 @@ export interface OAuthSessionOptions {
   endpoint: string;
   callbackPort: number;
   loginTimeoutMs: number;
-  /** A pre-registered client; without it, dynamic client registration is used. */
+  /** A pre-registered client; without it, the published identity or dynamic client registration is used. */
   staticClient?: { clientId: string; clientSecret?: string };
+  /** `dynamic` never uses the published identity. Default: `auto`. */
+  clientRegistration?: 'auto' | 'dynamic';
   /** Extra authorization request parameters (e.g. `prompt`). */
   authorizeParams?: Record<string, string>;
   /** The site to choose on the consent screen, mentioned in the sign-in prompt. */
@@ -633,7 +654,7 @@ export class OAuthSession {
 
   constructor(as: AuthServer, opts: OAuthSessionOptions) {
     this.as = as;
-    this.#opts = { fetchFn: fetch, openBrowser: (url) => browser.open(url), authorizeParams: {}, ...opts };
+    this.#opts = { fetchFn: fetch, openBrowser: (url) => browser.open(url), authorizeParams: {}, clientRegistration: 'auto', ...opts };
   }
 
   async accessToken(): Promise<string> {
@@ -667,7 +688,7 @@ export class OAuthSession {
       if (!signInPrompt.paste) {
         throw new Error(`This agent signs in through ${configured}, which needs a terminal: run the CLI \`login\` command for it`);
       }
-      callback = pastedCallback(configured, state, this.#opts.loginTimeoutMs, this.as.issuer);
+      callback = pastedCallback(configured, state, this.#opts.loginTimeoutMs, this.as.issuer, this.as.namesIssuer);
     } else {
       const loopback = configured ? new URL(configured) : undefined;
       callback = await startCallbackServer(
@@ -675,7 +696,7 @@ export class OAuthSession {
         state,
         this.#opts.loginTimeoutMs,
         this.as.issuer,
-        loopback ? { host: loopback.hostname, path: loopback.pathname } : {},
+        { ...(loopback ? { host: loopback.hostname, path: loopback.pathname } : {}), issuerRequired: this.as.namesIssuer === true },
       );
     }
     try {
@@ -683,9 +704,9 @@ export class OAuthSession {
       const { staticClient } = this.#opts;
       const client = staticClient
         ? { ...staticClient, redirectUri: callback.redirectUri }
-        : saved?.client.redirectUri === callback.redirectUri
+        : saved?.client.redirectUri === callback.redirectUri && !saved.client.published
           ? saved.client
-          : await this.#register(callback.redirectUri);
+          : await this.#newClient(callback.redirectUri);
       // A new registration is saved together with the tokens, after the sign-in
       // succeeds: an abandoned sign-in must not overwrite the saved credentials.
 
@@ -698,13 +719,13 @@ export class OAuthSession {
       }
       this.#opts.openBrowser(url);
 
-      const code = await callback.code;
-      const tokens = await this.#token(client, {
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: client.redirectUri,
-        code_verifier: pkce.verifier,
-      });
+      const tokens = await callback.code
+        .then((code) =>
+          this.#token(client, { grant_type: 'authorization_code', code, redirect_uri: client.redirectUri, code_verifier: pkce.verifier }),
+        )
+        .catch((err: unknown) => {
+          throw client.published ? this.#withRegistrationHint(err) : err;
+        });
       await this.#save(this.#record(client, tokens));
       log('Signed in.');
       return tokens;
@@ -762,9 +783,36 @@ export class OAuthSession {
     return this.#renewal !== undefined;
   }
 
+  /**
+   * In the MCP authorization spec's order: the published identity where the server supports it, else dynamic client
+   * registration. A server that takes no public clients at its token endpoint gets a registration if it offers one.
+   */
+  async #newClient(redirectUri: string): Promise<ClientRegistration> {
+    const { metadataDocuments, noPublicClients, registrationEndpoint } = this.as;
+    const wanted = metadataDocuments && this.#opts.clientRegistration === 'auto' && !(noPublicClients && registrationEndpoint);
+    if (wanted && (await publishedIdentityCovers(redirectUri, this.#opts.fetchFn))) {
+      log(`Signing in as ${CLIENT_METADATA_URL}`);
+      return { clientId: CLIENT_METADATA_URL, redirectUri, published: true };
+    }
+    return this.#register(redirectUri);
+  }
+
+  /** A server that refuses the published identity may only show it in the browser: name the way out. */
+  #withRegistrationHint(err: unknown): unknown {
+    const message = errorMessage(err);
+    if (!this.as.registrationEndpoint || /access_denied/.test(message)) return err;
+    return new Error(
+      `${message}. If the browser showed that the server refuses the client ${CLIENT_METADATA_URL}, set "clientRegistration": "dynamic" in the integration's auth.`,
+      { cause: err },
+    );
+  }
+
   async #register(redirectUri: string): Promise<ClientRegistration> {
     if (!this.as.registrationEndpoint) {
-      throw new Error('The authorization server does not advertise a dynamic client registration endpoint');
+      throw new Error(
+        'The authorization server does not advertise a dynamic client registration endpoint' +
+          (this.as.metadataDocuments ? `, and the published client identity could not be used for the callback ${redirectUri} (the log says why)` : ''),
+      );
     }
     const resp = await postJson<{ client_id?: string; client_secret?: string }>(
       this.as.registrationEndpoint,
