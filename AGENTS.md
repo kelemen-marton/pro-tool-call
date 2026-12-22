@@ -8,7 +8,7 @@
   - no `Signed-off-by:` lines;
   - no "Generated with …" lines.
 - Work on a branch and open a pull request; don't push directly to `main`. CI must pass before merging.
-- **CI after every push.** After pushing to a PR branch, watch every CI run it starts until each job has a status. For any job still queued after 30 seconds, with no runner assigned, re-run its failed jobs every 30 seconds until it starts running. Don't re-run a running or finished job. Stop when every job has finished, or when the run is cancelled by someone else.
+- **CI after every push.** After pushing to a PR branch, watch every CI run it starts until each job has a status. For any job still queued after 30 seconds, with no runner assigned, wait for the other jobs to finish, then re-run the failed or queued jobs every 30 seconds until it starts running. Don't re-run a running or finished job. Stop when every job has finished, or when the run is cancelled by someone else.
 
 ## Project
 
