@@ -83,9 +83,9 @@ describe('environment plugins', () => {
     const plugins = await installedPlugins(env);
     const on = (name: string) => Object.entries(choosePlugins(profiles.environmentPlugins![name]!, plugins).enabled).filter(([, v]) => v).map(([id]) => id);
     // web leaves frontend-design out, but base enables it: the union wins.
-    assert.deepEqual(on('every'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'frontend-design@synced', 'typescript-lsp@synced']);
-    assert.deepEqual(on('trimmed'), ['pro-tool-call@pro-tool-call', 'typescript-lsp@synced']);
-    assert.deepEqual(on('child'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'frontend-design@synced']);
+    assert.deepEqual(on('every'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'cloudflare@inline', 'frontend-design@synced', 'frontend-design@inline', 'typescript-lsp@synced', 'typescript-lsp@inline']);
+    assert.deepEqual(on('trimmed'), ['pro-tool-call@pro-tool-call', 'typescript-lsp@synced', 'typescript-lsp@inline']);
+    assert.deepEqual(on('child'), ['pro-tool-call@pro-tool-call', 'cloudflare@market', 'cloudflare@synced', 'cloudflare@inline', 'frontend-design@synced', 'frontend-design@inline']);
     for (const name of ['every', 'trimmed', 'child']) {
       assert.deepEqual(hookPlugins.choosePlugins(profiles.environmentPlugins![name]!, plugins), choosePlugins(profiles.environmentPlugins![name]!, plugins), name);
     }
@@ -98,7 +98,7 @@ describe('environment plugins', () => {
       assert.deepEqual(hookPlugins.choosePlugins(selector, plugins), choosePlugins(selector, plugins), selector);
     }
     assert.deepEqual(choosePlugins('typescript-lsp, cloudflare, !frontend-design, missing', plugins), {
-      enabled: { 'pro-tool-call@pro-tool-call': true, 'cloudflare@market': true, 'cloudflare@synced': true, 'frontend-design@synced': false, 'typescript-lsp@synced': true },
+      enabled: { 'pro-tool-call@pro-tool-call': true, 'cloudflare@market': true, 'cloudflare@synced': true, 'cloudflare@inline': true, 'frontend-design@synced': false, 'frontend-design@inline': false, 'typescript-lsp@synced': true, 'typescript-lsp@inline': true },
       unknown: ['missing'],
     });
   });
@@ -111,7 +111,7 @@ describe('environment plugins', () => {
     const written = JSON.parse(await readFile(join(project, '.claude', 'settings.local.json'), 'utf8'));
     assert.deepEqual(written, {
       permissions: { allow: ['Bash(ls)'] },
-      enabledPlugins: { 'other@x': true, 'cloudflare@market': true, 'pro-tool-call@pro-tool-call': true, 'cloudflare@synced': true, 'frontend-design@synced': false, 'typescript-lsp@synced': true },
+      enabledPlugins: { 'other@x': true, 'cloudflare@market': true, 'pro-tool-call@pro-tool-call': true, 'cloudflare@synced': true, 'cloudflare@inline': true, 'frontend-design@synced': false, 'frontend-design@inline': false, 'typescript-lsp@synced': true, 'typescript-lsp@inline': true },
     });
     assert.match(shown.join('\n'), /cloudflare@market: false -> true/);
     assert.ok(JSON.parse(await readFile(join(project, '.claude', 'settings.local.json.bak'), 'utf8')).permissions);

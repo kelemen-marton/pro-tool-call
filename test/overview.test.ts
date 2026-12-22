@@ -166,6 +166,50 @@ describe('overview', () => {
     assert.deepEqual(find(variants, 'Slack', 'direct: claude.ai')!.state, { code: 'off', desktop: 'off' });
   });
 
+  it('with exceptions, shows the kept connectors on, those switched off as off, and new ones as unknown', async () => {
+    await computer();
+    await put(join(dir, '.claude.json'), { claudeAiMcpEverConnected: ['claude.ai Slack', 'claude.ai Atlassian MCP', 'claude.ai New'] });
+    const record = { mode: 'hide', scope: 'keepExceptions', kept: ['slack'], denied: ['Atlassian MCP'], turnedOff: ['abc123'] };
+    await put(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), record);
+    const { variants, notes } = await overview();
+    const state = (name: string) => find(variants, name, 'direct: claude.ai')!.state;
+    assert.deepEqual(state('Slack'), { code: 'on', desktop: 'on' });
+    assert.deepEqual(state('Atlassian MCP'), { code: 'off', desktop: 'off' });
+    assert.deepEqual(state('New'), { code: '?', desktop: '?' });
+    assert.ok(notes.some((n) => /as the last connector switch left them/.test(n)));
+    // Kept, but denied for Claude Code or switched off for the folder.
+    await computer({ deniedMcpServers: [{ serverName: 'claude.ai Slack' }, { serverUrl: 'https://x.example' }, 'odd'] });
+    await put(join(dir, 'xdg', 'pro-tool-call', 'claude-connectors.json'), record);
+    assert.deepEqual(find((await overview()).variants, 'Slack', 'direct: claude.ai')!.state, { code: 'off', desktop: 'on' });
+  });
+
+  it('shows denied servers as off, wherever they are denied, so they are no duplicates', async () => {
+    await computer({ deniedMcpServers: [{ serverName: 'plugin:data:forge' }] });
+    let { variants } = await overview();
+    assert.equal(find(variants, 'forge', 'direct: plugin data')!.state.code, 'off');
+    assert.equal(find(variants, 'bigquery', 'direct: plugin data')!.state.code, 'on');
+    assert.equal(find(variants, 'analyze', 'direct: plugin data')!.state.code, 'on', 'its skills stay');
+    assert.equal(compact(variants).find((r) => r.name === 'forge')!.cells.code.duplicate, false);
+    await put(join(project, '.claude', 'settings.local.json'), { deniedMcpServers: [{ serverName: 'approved' }] });
+    ({ variants } = await overview());
+    assert.equal(find(variants, 'approved', 'direct: .mcp.json')!.state.code, 'off');
+  });
+
+  it("follows the folder's plugin settings, telling the terminal's switch for a synced plugin from the Code tab's", async () => {
+    await computer();
+    const synced = join(dir, '.claude', 'plugins', 'synced', 'acct', 'one');
+    await put(join(synced, '.claude-plugin', 'plugin.json'), { name: 'warehouse', mcpServers: { snow: { url: 'https://snow.example' } } });
+    await mkdir(join(synced, '.in_use'));
+    const states = async (enabledPlugins: Record<string, boolean>) => {
+      await put(join(project, '.claude', 'settings.local.json'), { enabledPlugins });
+      const { variants, notes } = await overview();
+      return [find(variants, 'snow', 'direct: plugin warehouse')!.state.code, find(variants, 'bigquery', 'direct: plugin data')!.state.code, notes.some((n) => /terminal sessions only.*warehouse/.test(n))];
+    };
+    assert.deepEqual(await states({}), ['on', 'on', false]);
+    assert.deepEqual(await states({ 'warehouse@synced': false, 'data@market': false }), ['?', 'off', true]);
+    assert.deepEqual(await states({ 'warehouse@synced': false, 'warehouse@inline': false }), ['off', 'on', false]);
+  });
+
   it('says when a running server will start differently, after the mode changed', async () => {
     await computer();
     const record: RunRecord = { pid: 1, installation: 'plugin', client: 'claude-code', environment: 'irt', profilesFile, standby: false, startedAt: 1 };

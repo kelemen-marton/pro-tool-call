@@ -62,7 +62,10 @@ export function choosePlugins(selector, plugins) {
   };
   const on = chosen(selector);
   const enabled = {};
-  for (const p of plugins) enabled[p.id] = p.name === 'pro-tool-call' || on.has(p.id);
+  for (const p of plugins) {
+    enabled[p.id] = p.name === 'pro-tool-call' || on.has(p.id);
+    if (p.id.endsWith('@synced')) enabled[`${p.name}@inline`] = enabled[p.id];
+  }
   return { enabled, unknown };
 }
 

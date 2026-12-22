@@ -153,7 +153,7 @@ class TestExecutor implements AgentExecutor {
 
     // Typed input in the `quote` skill's canonical mode: answer with a typed quote.
     if (typed?.content?.$case === 'data' && typed.mediaType === RFQ_TYPE) {
-      const activated = (ctx.context.requestedExtensions ?? []).includes(MEDIA_TYPE_SCHEMAS);
+      const activated = (ctx.context.requestedExtensions ?? []).some((uri) => uri === MEDIA_TYPE_SCHEMAS);
       if (activated) ctx.context.addActivatedExtension(MEDIA_TYPE_SCHEMAS);
       const rfq = typed.content.value as { cases?: number };
       const quote = { quoteId: 'Q-1', cases: rfq.cases, activated, note: text };
@@ -226,7 +226,7 @@ class TestExecutor implements AgentExecutor {
       const tags: string[] = [];
       if (ctx.request.tenant) tags.push(`tenant=${ctx.request.tenant}`);
       const requested = ctx.context.requestedExtensions ?? [];
-      if (requested.includes(ROUTING_EXTENSION)) {
+      if (requested.some((uri) => uri === ROUTING_EXTENSION)) {
         ctx.context.addActivatedExtension(ROUTING_EXTENSION);
         tags.push(`ext.agentId=${String(metadata[`${ROUTING_EXTENSION}/agentId`])}`);
       }

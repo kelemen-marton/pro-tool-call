@@ -11,9 +11,10 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { activate, type Activation } from './activation.ts';
-import { CONNECTORS_VARIABLE, connectorsMode, connectorsRecordFile, isOff, PLUGIN_ID } from './claude-connectors.ts';
+import { CONNECTORS_VARIABLE, connectorsRecordFile, isOff, PLUGIN_ID, readRecord } from './claude-connectors.ts';
 import { configDir, defaultProfilesFile, setting } from './config.ts';
 import { claudeDesktopDir, claudeJsonFile, home, isObject, isSelf, keys, readObject } from './connector-candidates.ts';
+import { inlineId } from './environment-plugins.ts';
 import { APP_NAME, CLI_NAME } from './meta.ts';
 import { loadProfiles, type Integration, type Profiles } from './profiles.ts';
 import { cleanName, runningServers, type Installation, type RunRecord } from './runtime.ts';
@@ -141,30 +142,51 @@ export async function collectOverview(
   };
   const none: Record<Client, State> = { code: 'n/a', desktop: 'n/a' };
 
+  // The folder's settings, which win over the user's, and what any of them denies or the folder has switched off.
+  const folderSettings = src.project
+    ? await Promise.all(['settings.json', 'settings.local.json'].map(async (f) => (await readObject(join(src.project!, '.claude', f))) ?? {}))
+    : [];
+  const projectEntry = src.project ? obj(obj(src.code?.['projects'])[src.project]) : {};
+  const disabled = new Set(strings(projectEntry['disabledMcpServers']));
+  const denied = new Set(
+    [src.settings, ...folderSettings].flatMap((s) => (Array.isArray(s['deniedMcpServers']) ? s['deniedMcpServers'] : []).map((e) => obj(e)['serverName'])),
+  );
+  const isBlocked = (server: string): boolean => disabled.has(server) || denied.has(server);
+
   // claude.ai connectors, as far as Claude Code has connected them. Their switches are the account's, known here only
-  // when /pro-tool-call:connectors hide switched them off (it switches off every one).
-  const mode = await connectorsMode(env);
-  const switchedOff = mode === 'hide' && strings((await readObject(connectorsRecordFile(env)))?.['turnedOff']).length > 0;
+  // from the last /pro-tool-call:connectors hide: it switches off every one, or with exceptions all but those it keeps.
+  const switches = await readRecord(connectorsRecordFile(env));
+  const mode = switches.mode;
+  const switchedOff = mode === 'hide' && switches.turnedOff.length > 0;
+  const lower = (names: string[]): Set<string> => new Set(names.map((n) => n.toLowerCase()));
+  const kept = mode === 'hide' && switches.scope === 'keepExceptions' ? lower(switches.kept) : undefined;
+  const recordedOff = lower(switches.denied);
   const hidden = isOff(obj(src.settings['env'])[CONNECTORS_VARIABLE]);
   for (const raw of strings(src.code?.['claudeAiMcpEverConnected'])) {
     const name = cleanName(raw.startsWith(CLAUDE_AI_PREFIX) ? raw.slice(CLAUDE_AI_PREFIX.length) : raw);
-    const state: State = switchedOff ? 'off' : '?';
-    if (name && !isSelf(name)) add({ name, type: 'MCP server', location: 'remote', connection: 'direct: claude.ai', via: 'direct', state: { code: state, desktop: state } });
+    if (!name || isSelf(name)) continue;
+    let state: State = switchedOff ? 'off' : '?';
+    if (kept?.has(name.toLowerCase())) state = 'on';
+    // Neither kept nor switched off then: new since.
+    else if (kept && !recordedOff.has(name.toLowerCase())) state = '?';
+    const code = isBlocked(CLAUDE_AI_PREFIX + name) ? 'off' : state;
+    add({ name, type: 'MCP server', location: 'remote', connection: 'direct: claude.ai', via: 'direct', state: { code, desktop: state } });
   }
-  if (variants.length && !switchedOff) {
+  if (kept?.size && variants.some((v) => v.state.desktop === 'on')) {
+    notes.push('claude.ai connectors (on): as the last connector switch left them; one you switched in the app since is not known here.');
+  }
+  if (variants.some((v) => v.state.desktop === '?')) {
     notes.push(
       `claude.ai connectors (?): Claude Desktop (its Code tab too) follows your account's switches, which only the app shows; ${CONNECTORS_VARIABLE} is ${hidden ? 'false, so Claude Code in a terminal loads none' : 'not false, so Claude Code in a terminal loads them'}.`,
     );
   }
 
   // Claude Code's own servers: the user's, the project's, and the project's .mcp.json.
-  const projectEntry = src.project ? obj(obj(src.code?.['projects'])[src.project]) : {};
-  const disabled = new Set(strings(projectEntry['disabledMcpServers']));
   const codeServers = (servers: unknown, connection: string, state: (name: string) => State, where: string, userLevel: boolean): void => {
     for (const [raw, entry] of Object.entries(obj(servers))) {
       const name = cleanName(raw);
       if (!name || !isObject(entry)) continue;
-      const s = disabled.has(raw) ? 'off' : state(raw);
+      const s = isBlocked(raw) ? 'off' : state(raw);
       if (runsPtc(entry)) installations.push({ installation: 'plain', client: 'code', where: `${where} "${name}"`, state: s, env: ptcEnv(entry['env'], userLevel) });
       else add({ name, type: 'MCP server', location: locationOf(entry), connection, via: 'direct', state: { ...none, code: s } });
     }
@@ -180,7 +202,7 @@ export async function collectOverview(
   }
 
   // Plugins: their MCP servers and skills, on while the plugin is enabled.
-  const enabledPlugins = obj(src.settings['enabledPlugins']);
+  const enabledPlugins: Json = Object.assign({}, ...[src.settings, ...folderSettings].map((s) => obj(s['enabledPlugins'])));
   const registry = obj((await readObject(join(codeDir(env), 'plugins', 'installed_plugins.json')))?.['plugins']);
   for (const [id, installs] of Object.entries(registry).slice(0, MAX_DIR_ENTRIES)) {
     const state: State = enabledPlugins[id] === true ? 'on' : 'off';
@@ -196,16 +218,25 @@ export async function collectOverview(
       continue;
     }
     const path = Array.isArray(installs) ? obj(installs[0])['installPath'] : undefined;
-    if (typeof path === 'string') await pluginContents(path, id.split('@')[0] ?? id, { ...none, code: state }, add, options.skills);
+    if (typeof path === 'string') await pluginContents(path, id.split('@')[0] ?? id, { ...none, code: state }, add, isBlocked, options.skills);
   }
-  // Plugins synced from the claude.ai organization (undocumented): marked in use while Claude loads them.
+  // Plugins synced from the claude.ai organization (undocumented): marked in use while Claude loads them. Claude
+  // Desktop's Code sessions get them under another id (see environment-plugins.ts), so each has two switches.
+  const halfOff: string[] = [];
   for (const org of await dirs(join(codeDir(env), 'plugins', 'synced'))) {
     for (const dir of await dirs(join(codeDir(env), 'plugins', 'synced', org))) {
       const path = join(codeDir(env), 'plugins', 'synced', org, dir);
       const name = cleanName((await readObject(join(path, '.claude-plugin', 'plugin.json')))?.['name']) ?? dir;
       if (name === APP_NAME) continue;
-      await pluginContents(path, name, { code: (await exists(join(path, '.in_use'))) ? 'on' : '?', desktop: '?' }, add, options.skills);
+      const [terminal, app] = [enabledPlugins[`${name}@synced`], enabledPlugins[inlineId(name)]];
+      let code: State = terminal === true || (await exists(join(path, '.in_use'))) ? 'on' : '?';
+      if (terminal === false) code = app === false ? 'off' : '?';
+      if (terminal === false && app !== false) halfOff.push(name);
+      await pluginContents(path, name, { code, desktop: '?' }, add, isBlocked, options.skills);
     }
+  }
+  if (halfOff.length) {
+    notes.push(`Plugins switched off for terminal sessions only (Claude Desktop's Code tab still loads them): ${halfOff.join(', ')}. "${CLI_NAME} environments apply" switches an environment's plugins for both.`);
   }
   if (options.skills !== false) {
     // The user's own skills; a folder holding a plugin is one (with its own switch in enabledPlugins).
@@ -221,7 +252,7 @@ export async function collectOverview(
         }
       } else if (await exists(join(path, '.claude-plugin', 'plugin.json'))) {
         const id = Object.keys(enabledPlugins).find((k) => k.split('@')[0] === dir);
-        await pluginContents(path, dir, { ...none, code: id && enabledPlugins[id] === true ? 'on' : 'off' }, add, true);
+        await pluginContents(path, dir, { ...none, code: id && enabledPlugins[id] === true ? 'on' : 'off' }, add, isBlocked, true);
       } else if (await exists(join(path, 'SKILL.md'))) {
         const name = cleanName(dir);
         if (name) add({ name, type: 'skill', location: 'local', connection: 'direct: skills folder', via: 'direct', state: { ...none, code: 'on' } });
@@ -324,14 +355,14 @@ function typeOf(p: Integration): VariantType {
 }
 
 /** A plugin's MCP servers (`plugin.json` or `.mcp.json`) and skills (`skills/<name>/SKILL.md`). */
-async function pluginContents(path: string, plugin: string, state: Record<Client, State>, add: (v: Omit<Variant, 'group'>) => void, skills = true): Promise<void> {
+async function pluginContents(path: string, plugin: string, state: Record<Client, State>, add: (v: Omit<Variant, 'group'>) => void, isBlocked: (server: string) => boolean, skills = true): Promise<void> {
   const label = `direct: plugin ${cleanName(plugin, 64) ?? '?'}`;
   const manifest = (await readObject(join(path, '.claude-plugin', 'plugin.json'))) ?? {};
   const mcpJson = (await readObject(join(path, '.mcp.json'))) ?? {};
   const servers = { ...obj(isObject(mcpJson['mcpServers']) ? mcpJson['mcpServers'] : mcpJson), ...obj(manifest['mcpServers']) };
   for (const [raw, entry] of Object.entries(servers)) {
     const name = cleanName(raw);
-    if (name && isObject(entry) && !runsPtc(entry)) add({ name, type: 'MCP server', location: locationOf(entry), connection: label, via: 'direct', state });
+    if (name && isObject(entry) && !runsPtc(entry)) add({ name, type: 'MCP server', location: locationOf(entry), connection: label, via: 'direct', state: isBlocked(`plugin:${plugin}:${raw}`) ? { ...state, code: 'off' } : state });
   }
   if (!skills) return;
   for (const dir of await dirs(join(path, 'skills'))) {

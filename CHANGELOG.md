@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- When registering as an OAuth client, Pro-Tool-Call says it is a native application (`application_type`), as the MCP authorization spec requires; `web` with an https callback.
+
+### Fixed
+
+- `environments apply` also switches the plugins synced from your account for Claude Desktop's Code tab. The app loads them as `<name>@inline`, so those an environment leaves out were off only in a terminal. Run it once more in each folder; the start-up message and `environments which` say where it is needed.
+- `overview` shows connectors kept by `hide --keep-exceptions` as on, servers denied in Claude Code's settings as off (they are no duplicates), and follows the folder's own plugin settings.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added
