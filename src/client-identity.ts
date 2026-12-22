@@ -2,14 +2,14 @@
  * Pro-Tool-Call's published OAuth identity: a Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document),
  * which the MCP authorization spec prefers over dynamic client registration. The client id is the document's URL; the
  * authorization server reads the name and callback URLs from there, so every user shares one client and nothing is
- * registered. The document is `oauth/client.json` in this repository, published at that URL.
+ * registered. The document is `oauth/oauth-client.json` in this repository, published at that URL.
  */
 import { errorMessage, getJson, type FetchFn } from './http.ts';
 import { log } from './log.ts';
 import { DEFAULT_RETRY } from './retry.ts';
 
 /** The client id. Servers tie consent to this exact text: changing it makes every user of it sign in again. */
-export const CLIENT_METADATA_URL = 'https://frontesa.io/pro-tool-call/client.json';
+export const CLIENT_METADATA_URL = 'https://pro-tool-call.frontesa.io/oauth-client.json';
 
 /** A person is waiting for the browser; without the document, registering still works. */
 const CHECK_TIMEOUT_MS = 5_000;

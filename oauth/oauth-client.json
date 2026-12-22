@@ -1,5 +1,5 @@
 {
-  "client_id": "https://frontesa.io/pro-tool-call/client.json",
+  "client_id": "https://pro-tool-call.frontesa.io/oauth-client.json",
   "client_name": "Pro-Tool-Call",
   "client_uri": "https://github.com/kelemen-marton/pro-tool-call",
   "redirect_uris": ["http://127.0.0.1:33418/callback", "http://localhost:33418/callback"],

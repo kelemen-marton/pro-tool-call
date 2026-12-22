@@ -13,7 +13,7 @@ import { parseProfiles } from '../src/profiles.ts';
 import { AuthStore } from '../src/store.ts';
 import { startMockAuthServer, type MockAuthServer } from './fixtures/mock-auth-server.ts';
 
-const published = JSON.parse(await readFile(new URL('../oauth/client.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+const published = JSON.parse(await readFile(new URL('../oauth/oauth-client.json', import.meta.url), 'utf8')) as Record<string, unknown>;
 const LISTED = 'http://127.0.0.1:33418/callback';
 const ENDPOINT = 'https://mcp.example/mcp';
 
