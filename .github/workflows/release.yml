@@ -41,7 +41,7 @@ jobs:
     name: Publish
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     # Lets you add required reviewers in the repo's environment settings, and
     # lets the npm trusted publisher be restricted to this environment.
     environment: release
@@ -100,19 +100,19 @@ jobs:
           fi
 
       - name: Wait until npm serves the new version
-        # The MCP Registry checks the npm package; npm needs a short while to process a publish.
+        # The MCP Registry checks the npm package; npm needs a while to process a publish (7 minutes for 0.18.1).
         run: |
           name=$(node -p 'require("./package.json").name')
           version=$(node -p 'require("./package.json").version')
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 90); do
             if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
               echo "$name@$version is on npm."
               exit 0
             fi
-            echo "Waiting for npm to serve $name@$version ($attempt/30)..."
+            echo "Waiting for npm to serve $name@$version ($attempt/90)..."
             sleep 10
           done
-          echo "::error::$name@$version did not appear on npm within 5 minutes"
+          echo "::error::$name@$version did not appear on npm within 15 minutes"
           exit 1
 
       - name: Install cosign
