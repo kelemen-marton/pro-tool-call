@@ -1,9 +1,10 @@
-// Watches the CI of a pull request's newest commit until it passes, and restarts jobs that no hosted runner picks up.
-// Run it after each push: `node scripts/watch-ci.ts [pr-number]` (default: the pull request of the current branch).
+// Watches the CI of the newest commit of a pull request or a branch until it passes, and restarts jobs that no hosted
+// runner picks up. Run it after each push: `node scripts/watch-ci.ts [pr-number]` (default: the pull request of the
+// current branch), and after each merge: `node scripts/watch-ci.ts --branch main`.
 // Needs the GitHub CLI (`gh`), signed in. Exit codes: 0 = everything passed, 1 = a check failed, 2 = stopped otherwise.
 //
 // GitHub counts a run as active while any of its jobs is queued, and refuses to re-run jobs of an active run. So a
-// stuck run is cancelled first; finished jobs keep their results. Only pull request runs are touched, never releases.
+// stuck run is cancelled first; finished jobs keep their results. Release runs, which a tag starts, are never touched.
 import { execFile } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -29,6 +30,8 @@ export interface Run {
   id: number;
   name: string;
   event: string;
+  /** The branch, or for a tag's run the tag. */
+  head_branch: string | null;
   workflow_id: number;
   status: string;
   conclusion: string | null;
@@ -56,23 +59,29 @@ export function decide(run: Run, jobs: Job[], noRunner: ReadonlySet<number>, now
   return { do: stuck ? 'restart' : 'wait' };
 }
 
-/** The newest pull request run of each workflow, and code scanning's (which GitHub starts itself). */
-export function currentRuns(runs: Run[]): Run[] {
+/**
+ * The newest run of each workflow for a pull request, or for pushes to `branch`; and code scanning's (which GitHub
+ * starts itself). A release's run has the same commit as the branch, but a tag in place of the branch.
+ */
+export function currentRuns(runs: Run[], branch?: string): Run[] {
+  const event = branch === undefined ? 'pull_request' : 'push';
   const newest = new Map<number, Run>();
   for (const run of runs) {
-    if (run.event !== 'pull_request' && run.event !== 'dynamic') continue;
+    if (run.event !== event && run.event !== 'dynamic') continue;
+    if (branch !== undefined && run.head_branch !== branch) continue;
     if (run.id > (newest.get(run.workflow_id)?.id ?? 0)) newest.set(run.workflow_id, run);
   }
   return [...newest.values()];
 }
 
-export interface PullRequest {
+/** What is watched: a pull request, or a branch (always `OPEN`). */
+export interface Head {
   state: string;
   headRefOid: string;
 }
 /** GitHub, the clock and the log, so that tests can replace them. */
 export interface World {
-  pullRequest(): Promise<PullRequest>;
+  head(): Promise<Head>;
   runs(sha: string): Promise<Run[]>;
   run(id: number): Promise<Run>;
   jobs(run: Run): Promise<Job[]>;
@@ -84,8 +93,11 @@ export interface World {
   log(line: string): void;
 }
 
-/** Watches until there is a result; `localHead` is the commit just pushed, which GitHub may not show at once. */
-export async function watch(world: World, localHead?: string): Promise<{ code: 0 | 1 | 2; why: string }> {
+/**
+ * Watches a pull request, or `branch`, until there is a result; `localHead` is the commit just pushed, which GitHub may
+ * not show at once.
+ */
+export async function watch(world: World, { localHead, branch }: { localHead?: string; branch?: string } = {}): Promise<{ code: 0 | 1 | 2; why: string }> {
   const start = world.now();
   let sha = '';
   let since = start;
@@ -107,8 +119,8 @@ export async function watch(world: World, localHead?: string): Promise<{ code: 0
     return { decision: decide(run, jobs, noRunner, world.now()), jobs };
   };
   const rerun = async (run: Run): Promise<void> => {
-    // One run per pull request is active: re-running an outdated one would cancel the newest commit's.
-    if ((await world.pullRequest()).headRefOid !== sha) return;
+    // One run per pull request or branch is active: re-running an outdated one would cancel the newest commit's.
+    if ((await world.head()).headRefOid !== sha) return;
     await world.rerunFailed(run);
     expected.set(run.id, run.run_attempt + 1);
   };
@@ -132,7 +144,7 @@ export async function watch(world: World, localHead?: string): Promise<{ code: 0
 
   for (;;) {
     try {
-      const pr = await world.pullRequest();
+      const pr = await world.head();
       if (pr.state !== 'OPEN') return { code: 2, why: `the pull request is ${pr.state.toLowerCase()}` };
       if (pr.headRefOid === localHead) pushSeen = true;
       if (!pushSeen) {
@@ -143,7 +155,7 @@ export async function watch(world: World, localHead?: string): Promise<{ code: 0
           since = world.now();
           world.log(`Watching ${sha.slice(0, 7)}`);
         }
-        const runs = currentRuns(await world.runs(sha));
+        const runs = currentRuns(await world.runs(sha), branch);
         let done = 0;
         for (const run of runs) {
           if (run.run_attempt < (expected.get(run.id) ?? 0)) continue;
@@ -169,9 +181,9 @@ export async function watch(world: World, localHead?: string): Promise<{ code: 0
           if (next?.do === 'stop') return { code: 2, why: `${run.name}: ${next.why}` };
           if (next?.do === 'done') done++;
         }
-        if (!runs.some((r) => r.event === 'pull_request')) {
-          if (world.now() - since > SETTLE_MS) return { code: 2, why: 'no CI run started; does the pull request have a merge conflict?' };
-        } else if (done === runs.length && (await world.pullRequest()).headRefOid === sha) {
+        if (!runs.some((r) => r.event !== 'dynamic')) {
+          if (world.now() - since > SETTLE_MS) return { code: 2, why: `no CI run started${branch === undefined ? '; does the pull request have a merge conflict?' : ` for ${branch}`}` };
+        } else if (done === runs.length && (await world.head()).headRefOid === sha) {
           return { code: 0, why: `all checks of ${sha.slice(0, 7)} passed` };
         }
       }
@@ -184,24 +196,30 @@ export async function watch(world: World, localHead?: string): Promise<{ code: 0
   }
 }
 
-async function main(prNumber: string | undefined): Promise<void> {
-  if (prNumber !== undefined && !/^\d+$/.test(prNumber)) throw new Error('Usage: node scripts/watch-ci.ts [pr-number]');
+async function main(args: string[]): Promise<void> {
+  const branch = args[0] === '--branch' ? args[1] : undefined;
+  const prNumber = branch === undefined ? args[0] : undefined;
+  if (args.length > (branch === undefined ? 1 : 2) || (prNumber !== undefined && !/^\d+$/.test(prNumber)) || branch?.startsWith('-') || branch === '')
+    throw new Error('Usage: node scripts/watch-ci.ts [pr-number | --branch <branch>]');
   const exec = promisify(execFile);
-  const run = async (file: string, args: string[]): Promise<string> =>
-    (await exec(file, args, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
+  const run = async (file: string, argv: string[]): Promise<string> =>
+    (await exec(file, argv, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
   const view = async (pr: string[], fields: string) => JSON.parse(await run('gh', ['pr', 'view', ...pr, '--json', fields]));
-  const { url } = (await view(prNumber ? [prNumber] : [], 'url')) as { url: string };
+  const { url } = (branch === undefined ? await view(prNumber ? [prNumber] : [], 'url') : JSON.parse(await run('gh', ['repo', 'view', '--json', 'url']))) as { url: string };
   const repo = new URL(url).pathname.split('/').slice(1, 3).join('/');
-  const api = async (path: string, ...args: string[]) => {
-    const out = await run('gh', ['api', `repos/${repo}/${path}`, ...args]);
+  const api = async (path: string, ...options: string[]) => {
+    const out = await run('gh', ['api', `repos/${repo}/${path}`, ...options]);
     return out ? JSON.parse(out) : undefined;
   };
-  const localHead = prNumber ? undefined : await run('git', ['rev-parse', 'HEAD']);
+  const localHead = prNumber || branch !== undefined ? undefined : await run('git', ['rev-parse', 'HEAD']);
   const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
-  log(url);
+  log(branch === undefined ? url : `${url}, branch ${branch}`);
   const { code, why } = await watch(
     {
-      pullRequest: () => view([url], 'state,headRefOid'),
+      head: async () =>
+        branch === undefined
+          ? view([url], 'state,headRefOid')
+          : { state: 'OPEN', headRefOid: (await api(`branches/${encodeURIComponent(branch)}`)).commit.sha },
       runs: async (sha) => (await api(`actions/runs?head_sha=${sha}&per_page=100`)).workflow_runs,
       run: (id) => api(`actions/runs/${id}`),
       jobs: async (r) => (await api(`actions/runs/${r.id}/attempts/${r.run_attempt}/jobs?per_page=100`)).jobs,
@@ -212,14 +230,14 @@ async function main(prNumber: string | undefined): Promise<void> {
       sleep: (ms) => sleep(ms),
       log,
     },
-    localHead,
+    { ...(localHead ? { localHead } : {}), ...(branch !== undefined ? { branch } : {}) },
   );
   log(`${['PASSED', 'FAILED', 'STOPPED'][code]}: ${why}`);
   process.exitCode = code;
 }
 
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
-  await main(process.argv[2]).catch((err: Error) => {
+  await main(process.argv.slice(2)).catch((err: Error) => {
     console.error(err.message);
     process.exitCode = 2;
   });
