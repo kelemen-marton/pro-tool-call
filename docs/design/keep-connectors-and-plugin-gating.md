@@ -106,7 +106,8 @@ after those of the environment it extends. An environment that extends several s
 each of them enables, so one parent's `!x` doesn't drop what another enables; its own `!x` applies to the union.
 Plugins have no tags, so there is no `tag:`. Unset means "don't manage
 plugins" for that environment. The installed plugins are those in Claude Code's registry and those synced from the
-account, which Claude Code names `<name>@synced` (tested: a project's `enabledPlugins` turns them off); its built-in
+account, which Claude Code names `<name>@synced` (tested: a project's `enabledPlugins` turns them off). Claude
+Desktop's Code tab loads them as `<name>@inline`, which `@synced` entries don't reach, so both are written. Its built-in
 plugins and the skills folder aren't managed.
 
 Only the client loads plugins, so the choice has to land in its settings. `ptc environments apply [<folder>]` writes

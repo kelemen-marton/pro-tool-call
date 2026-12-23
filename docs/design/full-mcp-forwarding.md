@@ -58,7 +58,7 @@ A2A over MCP keeps today's client: it needs only tool calls, and it works. The t
 
 | Content | Forwarded as |
 | --- | --- |
-| `text` | Text, inside the `<agent-answer>` delimiters, as today. |
+| `text` | Text, inside the `<tool-result>` delimiters, as today. |
 | `image`, `audio` | As they are, if the MIME type is on the allowlist (below) and within size. Otherwise left out with a note, as today. |
 | `resource` (embedded), text | As a resource item, with its text cleaned and its closing tags neutralised like answer text. URI rewritten (step 4). |
 | `resource` (embedded), binary | As a resource item, within size and on the allowlist. URI rewritten. |
@@ -66,7 +66,7 @@ A2A over MCP keeps today's client: it needs only tool calls, and it works. The t
 | `structuredContent` | As it is, within size. In a fan-out, as `{ "<site>": <structured content>, … }`. |
 | `annotations`, `_meta` on items | As they are, except `_meta` keys the bridge rewrites (UI resource URIs, step 4). |
 
-**Delimiting with several items.** The note and `<agent-answer>` open the result as the first text item, and `</agent-answer>` closes it as the last. Non-text items sit between them, in the server's order. Text inside can't close the block early, as today. The bridge's metadata block follows the closing tag.
+**Delimiting with several items.** The note and `<tool-result>` open the result as the first text item, and `</tool-result>` closes it as the last. Non-text items sit between them, in the server's order. Text inside can't close the block early, as today. The bridge's metadata block follows the closing tag.
 
 **`outputSchema`** is forwarded only for tools that can't fan out (an agent with one site, or a tool in `fanOut.exclude`). A fan-out result can't match a single site's schema, and the client must be able to rely on it. For other tools, `structuredContent` is still forwarded, but without a schema.
 
@@ -74,7 +74,7 @@ A2A over MCP keeps today's client: it needs only tool calls, and it works. The t
 
 **Sizes.** An item at most 4 MiB decoded, a result at most 8 MiB, `structuredContent` at most 1 MiB. In a fan-out the result budget is shared equally between the sites, as the router does for text.
 
-**Fan-out.** Each site's items get their own `<agent-answer site="…">` section, in the order of `bridge_sites`.
+**Fan-out.** Each site's items get their own `<tool-result site="…">` section, in the order of `bridge_sites`.
 
 ## 2. Flows during a call
 

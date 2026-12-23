@@ -38,12 +38,28 @@ describe('MCP server', () => {
     await client.close();
   });
 
+  it('says a long task can be waited for in several calls, and names targets only where there are some', async () => {
+    const tool = async (name: string, profiles?: Parameters<typeof connectClient>[0]) => {
+      const client = await connectClient(profiles);
+      const found = (await client.listTools()).tools.find((t) => t.name === name)!.description ?? '';
+      await client.close();
+      return found;
+    };
+    assert.match(await tool('get_agent_task'), /The task goes on meanwhile, so call again, as often as it takes/);
+    assert.match(await tool('get_agent_skills'), /No agent here has sub-agents/);
+    const profiles = parseProfiles({
+      agents: { helper: { cardUrl: 'https://helper.example/card', auth: { type: 'none' }, targets: { billing: { instruction: 'Ask billing: {message}' } } } },
+    });
+    assert.match(await tool('get_agent_skills', profiles), /- target \(a sub-agent name/);
+  });
+
   it('says how sign-in, sign-out and forwarded MCP tools work, since no tool does them', async () => {
     const client = await connectClient();
     assert.match(client.getInstructions() ?? '', /Sign-in needs no tool: .*Signing out is the user's step, outside the chat \(ptc logout \[integration\]\)/s);
     const listAgents = (await client.listTools()).tools.find((t) => t.name === 'list_agents')!;
     assert.match(listAgents.description ?? '', /forwarded tools are called directly, as the separate <prefix>__<tool> tools/);
     assert.match(listAgents.description ?? '', /to sign out, the user runs ptc logout outside the chat/);
+    assert.match(listAgents.description ?? '', /added in the user's profile file\. No tool does either, on purpose/);
     await client.close();
   });
 
@@ -81,7 +97,7 @@ describe('MCP server', () => {
     const { tools } = await client.listTools();
     assert.deepEqual(TOOLS.map((t) => t.name), tools.map((t) => t.name));
     const help = helpText(loadConfig({ XDG_CONFIG_HOME: '/cfg' }));
-    for (const tool of tools) assert.match(help, new RegExp(`^  ${tool.name}\\(`, 'm'));
+    for (const tool of [...tools, { name: 'add_site' }, { name: 'remove_site' }]) assert.match(help, new RegExp(`^  ${tool.name}\\(`, 'm'));
     assert.match(help, /^Usage: ptc <command> \[options\]$/m);
     assert.match(help, /login \[integration\] \[--site <host>\]/);
     assert.ok(help.includes(join('/cfg', 'pro-tool-call', 'integrations.json')));

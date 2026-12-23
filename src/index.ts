@@ -197,6 +197,12 @@ async function askLine(question: string): Promise<string> {
 
 export const OVERVIEW_USAGE = 'Usage: overview [--compact] [--json | --markdown] [--project <folder>] [--no-skills]';
 
+/** What the connector modes read from the profile file, each time anew. */
+const connectorsDeps = (profilesFile: string) => ({
+  keepConnectors: async () => (await loadProfiles(profilesFile)).keepConnectors ?? [],
+  pluginCopies: async () => replacedPluginServers((await loadProfiles(profilesFile)).integrations.values(), await pluginServers()),
+});
+
 /** `overview`: every integration Claude Code and Claude Desktop can use here, and how each is reached (stdout). */
 async function overviewCommand(args: string[]): Promise<string> {
   const flags = { compact: false, json: false, markdown: false, skills: true, project: process.cwd() };
@@ -254,8 +260,7 @@ async function main(argv: string[]): Promise<void> {
   // Claude Code's settings, not the profiles: works with a broken profile file too.
   if (first === 'claude-connectors') {
     const out = await claudeConnectorsCommand(argv.slice(1), process.env, {
-      keepConnectors: async () => (await loadProfiles(config.profilesFile)).keepConnectors ?? [],
-      pluginCopies: async () => replacedPluginServers((await loadProfiles(config.profilesFile)).integrations.values(), await pluginServers()),
+      ...connectorsDeps(config.profilesFile),
       refreshAccountConnectors: (force) => ensureAccountConnectors(process.env, { force }),
     });
     // JSON is for scripts: stdout, without the log prefix.
@@ -369,7 +374,7 @@ async function main(argv: string[]): Promise<void> {
               standby: gate,
               pool,
               // The connectors prompt lists the claude.ai connectors of the integrations this environment loads.
-              localPrompts: [connectorsPrompt(active.profiles, process.env, () => gate.on, overview)],
+              localPrompts: [connectorsPrompt(active.profiles, process.env, () => gate.on, overview, connectorsDeps(config.profilesFile))],
             }),
         };
       };

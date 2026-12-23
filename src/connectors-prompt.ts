@@ -7,7 +7,7 @@
  */
 import { ErrorCode, McpError, type GetPromptResult } from '@modelcontextprotocol/sdk/types.js';
 import { stat } from 'node:fs/promises';
-import { claudeConfigDir, connectorsMode, listReplaced, recordConnectors, replacedConnectors, setConnectors, type ConnectorsMode } from './claude-connectors.ts';
+import { claudeConfigDir, claudeConnectorsCommand, connectorsMode, listReplaced, recordMode, replacedConnectors, type ConnectorsDeps, type ConnectorsMode } from './claude-connectors.ts';
 import { errorMessage } from './http.ts';
 import { DISPLAY_NAME } from './meta.ts';
 import type { LocalPrompt } from './plain-relay.ts';
@@ -30,6 +30,7 @@ export async function connectorsPromptText(
   env: NodeJS.ProcessEnv = process.env,
   standingBy: boolean | (() => boolean) = false,
   overview?: () => Promise<string>,
+  deps: ConnectorsDeps = {},
 ): Promise<string> {
   const standing = typeof standingBy === 'function' ? standingBy() : standingBy;
   const picked = (choice ?? '').trim().toLowerCase() || 'status';
@@ -42,17 +43,18 @@ export async function connectorsPromptText(
     lines.push(mode ? `${DISPLAY_NAME}'s connector mode is ${mode}: ${MEANING[mode]}.` : `${DISPLAY_NAME} has no connector mode saved yet, so its integrations load.`);
   } else {
     mode = picked as ConnectorsMode;
-    await recordConnectors(mode, [], [], env);
+    // Claude Code's settings follow the mode too, where Claude Code is installed: the same change as the command's.
+    let problem = '';
+    const installed = await stat(claudeConfigDir(env)).then((s) => s.isDirectory(), () => false);
+    if (installed) await claudeConnectorsCommand([mode], env, deps).catch((err: unknown) => void (problem = errorMessage(err)));
+    if (!installed || problem) await recordMode(mode, env);
     lines.push(`I switched ${DISPLAY_NAME}'s connector mode to ${mode}: ${MEANING[mode]}.`);
     lines.push(
       (mode === 'show') === standing
         ? 'This already matches what it shows.'
         : `${DISPLAY_NAME} switches within a few seconds, in this chat and in the other running sessions: no restart needed.`,
     );
-    // Claude Code's settings follow the mode too, where Claude Code is installed.
-    if (await stat(claudeConfigDir(env)).then((s) => s.isDirectory(), () => false)) {
-      await setConnectors(mode, env).catch((err: unknown) => lines.push(`Claude Code's settings were left as they are (${errorMessage(err)}).`));
-    }
+    if (problem) lines.push(`Claude Code's settings were left as they are (${problem}).`);
   }
   if (!replaced.length) {
     lines.push('No integration in the profile names claude.ai connectors it takes over ("replacesConnectors"), so there is nothing to switch by hand.');
@@ -77,7 +79,7 @@ export async function connectorsPromptText(
 }
 
 /** The prompt, for clients other than Claude Code (whose plugin has `/pro-tool-call:connectors`). */
-export function connectorsPrompt(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, standingBy: boolean | (() => boolean) = false, overview?: () => Promise<string>) {
+export function connectorsPrompt(profiles: Profiles, env: NodeJS.ProcessEnv = process.env, standingBy: boolean | (() => boolean) = false, overview?: () => Promise<string>, deps: ConnectorsDeps = {}) {
   return (clientName: () => string | undefined): LocalPrompt => ({
     prompt: {
       name: CONNECTORS_PROMPT,
@@ -91,7 +93,7 @@ export function connectorsPrompt(profiles: Profiles, env: NodeJS.ProcessEnv = pr
     complete: (argument, value) => (argument === 'mode' ? MODES.filter((m) => m.startsWith(value.toLowerCase())) : []),
     get: async (args): Promise<GetPromptResult> => ({
       description: `${DISPLAY_NAME}'s connector mode`,
-      messages: [{ role: 'user', content: { type: 'text', text: await connectorsPromptText(args['mode'], profiles, env, standingBy, overview) } }],
+      messages: [{ role: 'user', content: { type: 'text', text: await connectorsPromptText(args['mode'], profiles, env, standingBy, overview, deps) } }],
     }),
   });
 }

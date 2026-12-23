@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { activate } from '../src/activation.ts';
-import { connectorsMode, replacedConnectors } from '../src/claude-connectors.ts';
+import { claudeConnectorsCommand, connectorsMode, replacedConnectors } from '../src/claude-connectors.ts';
 import { loadConfig } from '../src/config.ts';
 import { connectorsPrompt, connectorsPromptText } from '../src/connectors-prompt.ts';
 import { parseProfiles } from '../src/profiles.ts';
@@ -80,6 +80,28 @@ describe('connectors prompt', () => {
     assert.match(text, /switch off these claude.ai connectors/);
     const settings = JSON.parse(await readFile(join(env['CLAUDE_CONFIG_DIR']!, 'settings.json'), 'utf8'));
     assert.equal(settings.env.ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+  });
+
+  it("follows the command: keeps the last hide's scope, and takes back every entry it denied", async () => {
+    const file = join(env['CLAUDE_CONFIG_DIR']!, 'settings.json');
+    await mkdir(env['CLAUDE_CONFIG_DIR']!, { recursive: true });
+    await writeFile(file, JSON.stringify({ deniedMcpServers: [{ serverName: 'mine' }] }));
+    await writeFile(join(env['CLAUDE_CONFIG_DIR']!, '.claude.json'), JSON.stringify({ claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Slack'] }));
+    const deps = { keepConnectors: async () => ['Slack'], pluginCopies: async () => [{ id: 'plugin:g:s', by: ['g'], how: 'url' }] };
+    const denied = async () => (JSON.parse(await readFile(file, 'utf8')).deniedMcpServers as Array<{ serverName: string }>).map((e) => e.serverName).sort();
+    await claudeConnectorsCommand(['hide', '--keep-exceptions'], env, deps);
+    const all = ['claude.ai Gmail', 'mine', 'plugin:g:s'];
+    assert.deepEqual(await denied(), all);
+    await connectorsPromptText('hide', profiles(), env, false, undefined, deps);
+    assert.deepEqual(await denied(), all);
+    // Settings that can't be read: the mode changes, and what was written there stays recorded.
+    const good = await readFile(file, 'utf8');
+    await writeFile(file, '{');
+    assert.match(await connectorsPromptText('show', profiles(), env, false, undefined, deps), /settings were left as they are/);
+    assert.equal(await connectorsMode(env), 'show');
+    await writeFile(file, good);
+    await connectorsPromptText('show', profiles(), env, false, undefined, deps);
+    assert.deepEqual(await denied(), ['mine']);
   });
 
   it('show lists the connectors to switch back on, and leaves a missing Claude Code alone', async () => {

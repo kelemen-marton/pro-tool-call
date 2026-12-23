@@ -4,15 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.1] - 2026-12-23
 
 ### Changed
 
 - When registering as an OAuth client, Pro-Tool-Call says it is a native application (`application_type`), as the MCP authorization spec requires; `web` with an https callback.
+- The background `claude mcp list` no longer gets the `PTC_SECRET_*` variables.
+- Tool descriptions say that a long task can be waited for in several `get_agent_task` calls, and that signing out and adding integrations have no tool on purpose. `ptc help` lists `add_site` and `remove_site`.
+- `/pro-tool-call:environment apply` works: it shows what would change, then applies it once you agree.
+- The plugin's and the extension's *Agent profiles* option is called *Profile file*, as in the README.
+- README, SECURITY.md, the help page and the design notes were checked against the code and corrected.
 
 ### Fixed
 
 - `environments apply` also switches the plugins synced from your account for Claude Desktop's Code tab. The app loads them as `<name>@inline`, so those an environment leaves out were off only in a terminal. Run it once more in each folder; the start-up message and `environments which` say where it is needed.
+- The `connectors` prompt changes Claude Code's settings as `claude-connectors` does. It dropped the record of the connectors and plugin servers a `hide` had denied, so they stayed denied for good, and it ignored `keepConnectors`. If `deniedMcpServers` in Claude Code's `settings.json` still holds such entries after using the prompt, remove them by hand.
 - `overview` shows connectors kept by `hide --keep-exceptions` as on, servers denied in Claude Code's settings as off (they are no duplicates), and follows the folder's own plugin settings.
 
 ## [0.18.0] - 2026-12-22
